@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Perps Rider — on-chain (devnet)</title>
+    <style>
+      body { font-family: ui-monospace, monospace; background: #0a0a12; color: #e6e6f0; margin: 0; padding: 16px; }
+      .row { margin: 8px 0; } button { font: inherit; padding: 8px 14px; margin-right: 8px; cursor: pointer; }
+      #mult { font-size: 42px; font-weight: 700; } .dim { color: #8a8aa0; } code { color: #9ad; }
+      input { font: inherit; background: #16161f; color: #e6e6f0; border: 1px solid #333; padding: 4px; }
+    </style>
+  </head>
+  <body>
+    <h2>Perps Rider — on-chain round (devnet) <span class="dim">BTC</span></h2>
+    <div class="row dim">wallet: <code id="addr">…</code> · play balance: <code id="bal">…</code> USDC</div>
+    <div class="row">
+      dir <select id="dir"><option value="1">LONG</option><option value="-1">SHORT</option></select>
+      lev <input id="lev" type="number" min="10" max="2000" value="100" style="width:90px" />
+      stake <input id="stake" type="number" min="0.01" step="0.01" value="1" style="width:90px" /> USDC
+    </div>
+    <div class="row">
+      <button id="session">Start session</button>
+      <button id="go" disabled>GO</button>
+      <button id="flip" disabled>FLIP</button>
+      <button id="levminus" disabled>lev −</button>
+      <button id="levplus" disabled>lev +</button>
+      <button id="end" disabled>End session</button>
+      <button id="withdraw" disabled>Withdraw all</button>
+    </div>
+    <div class="row" id="mult">×1.00</div>
+    <div class="row dim" id="status">connect: fund the wallet above, then Start session.</div>
+    <script type="module" src="/src/onchain-main.ts"></script>
+  </body>
+</html>
