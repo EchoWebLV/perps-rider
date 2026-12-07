@@ -1,0 +1,28 @@
+:8080 {
+  root * /usr/share/caddy
+  encode zstd gzip
+
+  # PaperWheels: the 28 car models are too big for a Railway CLI upload (413), and they are
+  # byte-identical to Perps Rider's (checked 2026-10-18), so they come from perpsrider.com.
+  handle /models/* {
+    reverse_proxy https://perpsrider.com {
+      header_up Host {upstream_hostport}
+    }
+  }
+
+  @playRoot path /play /play/
+  rewrite @playRoot /play/index.html
+
+  handle /downloads/perps-rider.apk {
+    header Content-Type application/vnd.android.package-archive
+    header Content-Disposition "attachment; filename=perps-rider.apk"
+    header X-Content-Type-Options nosniff
+    rewrite * /models/perps-rider.apk
+    file_server
+  }
+
+  handle {
+    try_files {path} /index.html
+    file_server
+  }
+}
