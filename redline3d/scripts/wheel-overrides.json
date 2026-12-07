@@ -1,0 +1,317 @@
+{
+  "_comment": "Manual wheel circles from wheel-marker.html — (x|z, y, r) drawn by hand in the side view. Optional ac/aw = axle-center magnitude / half-width (capture window along the axle); when absent they are derived from vertex density in the circle's bottom sector. ac/aw here were measured from the v3 auto-rig's verified cut geometry.",
+  "clown-car": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": -0.1828,
+        "y": -0.353,
+        "r": 0.134
+      },
+      {
+        "x": 0.688,
+        "y": -0.3513,
+        "r": 0.1289
+      }
+    ]
+  },
+  "helmet": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.6733,
+        "y": -0.34,
+        "r": 0.1986,
+        "ac": 0.392,
+        "aw": 0.136
+      },
+      {
+        "x": -0.7521,
+        "y": -0.3769,
+        "r": 0.1707,
+        "ac": 0.405,
+        "aw": 0.113
+      }
+    ]
+  },
+  "pink-rod": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.7007,
+        "y": -0.2502,
+        "r": 0.1813
+      },
+      {
+        "x": -0.686,
+        "y": -0.2729,
+        "r": 0.1266
+      }
+    ]
+  },
+  "skull": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.6838,
+        "y": -0.3418,
+        "r": 0.2384
+      },
+      {
+        "x": -0.739,
+        "y": -0.377,
+        "r": 0.1976
+      }
+    ]
+  },
+  "six-wheeler": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": -0.3038,
+        "y": -0.153,
+        "r": 0.1314
+      },
+      {
+        "x": -0.6309,
+        "y": -0.1529,
+        "r": 0.1282
+      },
+      {
+        "x": 0.6099,
+        "y": -0.1314,
+        "r": 0.1537
+      }
+    ]
+  },
+  "slot-machine": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.6212,
+        "y": -0.4759,
+        "r": 0.1584
+      },
+      {
+        "x": -0.7222,
+        "y": -0.4687,
+        "r": 0.1682
+      }
+    ]
+  },
+  "shopping-cart": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.645,
+        "y": -0.343,
+        "r": 0.2309
+      },
+      {
+        "x": -0.7147,
+        "y": -0.4113,
+        "r": 0.1711
+      }
+    ]
+  },
+  "starter": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.6016,
+        "y": -0.198,
+        "r": 0.2154
+      },
+      {
+        "x": -0.5941,
+        "y": -0.201,
+        "r": 0.2174
+      }
+    ]
+  },
+  "magnet": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.4485,
+        "y": -0.0171,
+        "r": 0.177
+      },
+      {
+        "x": -0.4479,
+        "y": -0.0174,
+        "r": 0.1687
+      }
+    ]
+  },
+  "wiener": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.5189,
+        "y": -0.1833,
+        "r": 0.1245
+      },
+      {
+        "x": -0.6256,
+        "y": -0.1855,
+        "r": 0.1195
+      }
+    ]
+  },
+  "trabant": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.4769,
+        "y": -0.2255,
+        "r": 0.1197
+      },
+      {
+        "x": -0.6273,
+        "y": -0.2254,
+        "r": 0.1314
+      }
+    ]
+  },
+  "house": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.5137,
+        "y": -0.4154,
+        "r": 0.17
+      },
+      {
+        "x": -0.7461,
+        "y": -0.4103,
+        "r": 0.1808
+      }
+    ]
+  },
+  "dragon": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.4538,
+        "y": -0.4265,
+        "r": 0.1359
+      },
+      {
+        "x": -0.4403,
+        "y": -0.4349,
+        "r": 0.1268,
+        "ac": 0.27,
+        "aw": 0.11
+      }
+    ]
+  },
+  "knockout": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.4223,
+        "y": -0.2633,
+        "r": 0.1272
+      },
+      {
+        "x": -0.8158,
+        "y": -0.3209,
+        "r": 0.0971
+      }
+    ]
+  },
+  "cat": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.4509,
+        "y": -0.308,
+        "r": 0.0776
+      },
+      {
+        "x": -0.5293,
+        "y": -0.315,
+        "r": 0.0844,
+        "ac": 0.32,
+        "aw": 0.15
+      }
+    ]
+  },
+  "cactus": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.6173,
+        "y": -0.2614,
+        "r": 0.1445
+      },
+      {
+        "x": -0.7385,
+        "y": -0.2955,
+        "r": 0.127
+      }
+    ]
+  },
+  "ramen": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.2987,
+        "y": -0.2134,
+        "r": 0.108
+      },
+      {
+        "x": -0.7979,
+        "y": -0.2249,
+        "r": 0.1001,
+        "ac": 0.33,
+        "aw": 0.13
+      }
+    ]
+  },
+  "kraken": {
+    "axle": "z",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "x": 0.3974,
+        "y": -0.1437,
+        "r": 0.1429
+      }
+    ]
+  },
+  "breaking_rv": {
+    "axle": "x",
+    "units": "glb-scene",
+    "circles": [
+      {
+        "z": -54.0347,
+        "y": -73.1295,
+        "r": 18.8118
+      },
+      {
+        "z": 237.1858,
+        "y": -73.3227,
+        "r": 20.534
+      }
+    ]
+  }
+}
