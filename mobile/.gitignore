@@ -1,0 +1,17 @@
+node_modules/
+.expo/
+.metro-cache/
+dist/
+# the generated native projects (expo prebuild); modules/game-view/android is source
+/android/
+/ios/
+# the game's web build, copied in by scripts/build-game.sh
+modules/game-view/android/src/main/assets/
+*.jks
+*.keystore
+*.key
+*.pem
+.env
+.env.*
+.game-dist/
+modules/game-view/android/build/

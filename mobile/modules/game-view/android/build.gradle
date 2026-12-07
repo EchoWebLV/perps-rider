@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'xyz.redline.game'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.gameview"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // WebViewCompat.addWebMessageListener: the bridge object only in frames from the game's origin
+  implementation "androidx.webkit:webkit:1.12.1"
+}

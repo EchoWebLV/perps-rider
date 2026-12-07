@@ -1,0 +1,41 @@
+{
+  "name": "paperwheels-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "game": "sh scripts/build-game.sh",
+    "android": "sh scripts/run-android.sh",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "@expo-google-fonts/inter": "0.4.2",
+    "@noble/curves": "1.9.7",
+    "@solana/spl-token": "0.4.14",
+    "@solana/web3.js": "1.98.4",
+    "@wallet-ui/react-native-web3js": "4.3.0",
+    "bs58": "6.0.0",
+    "buffer": "6.0.3",
+    "expo": "~55.0.23",
+    "expo-asset": "~55.0.20",
+    "expo-clipboard": "~55.0.17",
+    "expo-constants": "~55.0.17",
+    "expo-font": "~55.0.8",
+    "expo-haptics": "~55.0.18",
+    "expo-keep-awake": "~55.0.8",
+    "expo-notifications": "~55.0.27",
+    "expo-screen-orientation": "~55.0.20",
+    "expo-secure-store": "~55.0.18",
+    "expo-splash-screen": "~55.0.25",
+    "expo-status-bar": "~55.0.4",
+    "expo-system-ui": "~55.0.22",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "react-native": "0.83.10",
+    "react-native-get-random-values": "~1.11.0",
+    "react-native-safe-area-context": "~5.6.2",
+    "react-native-screens": "~4.23.0",
+    "react-native-svg": "15.15.3",
+    "zustand": "5.0.15"
+  }
+}
