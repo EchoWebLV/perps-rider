@@ -38,7 +38,7 @@ const FEEDS = [
   { asset: 1, name: "ETH", feed: "5vaYr1hpv8yrSpu8w3K95x22byYxUJCCNCSYJtqVWPvG", feedId: "492876f163efc513083c19ff18162b4539280e6df23b732ee7055fa5530f7db1" },
   { asset: 2, name: "SOL", feed: "ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu", feedId: "c6ad3e841d9c0f248adff90cf776f839fd59f1cbd8ffbc8f9402883ea16e8420" },
 ];
-const MAX_PAYOUT_PER_PLAYER_USD = 731.25; // a session till: 3 rounds × $10 × 24.375 (2.5% edge)
+const SEAT_USD = 365.625; // one player's till: 3 rounds × the game's $5 max bet × 24.375 (seatBaseFor in src/chain/game-session.ts)
 
 const die = (msg: string): never => { console.error(`\n✗ ${msg}`); process.exit(1); };
 // RPC errors can hold bigints (web3.js 3); print them as numbers
@@ -137,13 +137,13 @@ if (needsUpgrade) steps.push(`upgrade to raider.so (${(so.length / 1024).toFixed
 if (!reg) steps.push("init_feed_registry");
 for (const f of feedsToSet) steps.push(`set_feed ${f.name} → ${f.feed}`);
 if (!pot) steps.push("init_house (USDC pot + vault)");
-if (fundBase > 0n) steps.push(`fund_house $${(Number(fundBase) / 1e6).toFixed(2)} USDC — covers ${Math.floor(Number(fundBase) / 1e6 / MAX_PAYOUT_PER_PLAYER_USD)} players at the $10 max bet at once`);
+if (fundBase > 0n) steps.push(`fund_house $${(Number(fundBase) / 1e6).toFixed(2)} USDC — covers ${Math.floor((Number(fundBase) + Number(pot?.balance ?? 0n)) / 1e6 / SEAT_USD)} seats (players at once) with what the pot holds`);
 console.log(`\nSteps:\n${steps.length ? steps.map((s, i) => `  ${i + 1}. ${s}`).join("\n") : "  nothing to do"}`);
 
 const short: string[] = [];
 if (lamports < solNeeded) short.push(`send ${sol(solNeeded - lamports)} more SOL to ${authority.publicKey.toBase58()} (needs ~${sol(solNeeded)})`);
 if (fundBase > usdcBal) short.push(`send $${(Number(fundBase - usdcBal) / 1e6).toFixed(2)} more USDC to ${authority.publicKey.toBase58()}`);
-if (fundBase === 0n && !pot) short.push(`no USDC to fund the pot — send USDC to ${authority.publicKey.toBase58()} (each $${MAX_PAYOUT_PER_PLAYER_USD} lets one more player bet $10 at once)`);
+if (fundBase === 0n && !pot) short.push(`no USDC to fund the pot — send USDC to ${authority.publicKey.toBase58()} (each $${SEAT_USD} seats one more player at once)`);
 if (short.length) console.log(`\nBefore --confirm:\n${short.map((s) => `  • ${s}`).join("\n")}`);
 if (!CONFIRM) { console.log("\nDry run only. Re-run with --confirm to send."); process.exit(0); }
 if (lamports < solNeeded) die("not enough SOL — see above");
