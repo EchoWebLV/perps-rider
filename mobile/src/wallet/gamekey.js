@@ -3,7 +3,7 @@
 // (BRIDGE.md). `store` is the expo-secure-store module, passed in so Node tests can run this.
 
 import { Keypair, VersionedTransaction } from "@solana/web3.js";
-import { ed25519 } from "@noble/curves/ed25519";
+import { ed25519 } from "@noble/curves/ed25519.js";
 import { Buffer } from "buffer";
 
 /** One key per cluster, so a devnet build never touches a mainnet key. */
