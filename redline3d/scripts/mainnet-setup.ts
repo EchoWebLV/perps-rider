@@ -150,6 +150,19 @@ if (lamports < solNeeded) die("not enough SOL — see above");
 if (fundBase > usdcBal) die("not enough USDC — see above");
 
 // ---- send ----------------------------------------------------------------------
+// A read after a send must not end the run on a network blip ("fetch failed", a 429): the send
+// already happened, so look again a few times before giving up.
+async function readAgain<T>(label: string, read: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await read();
+    } catch (e) {
+      if (attempt >= 6) return die(`${label}: ${(e as Error).message} — re-run (without --confirm first) to see where it stands`);
+      console.log(`… ${label} failed (${(e as Error).message}), looking again`);
+      await new Promise((r) => setTimeout(r, 2_000 * attempt));
+    }
+  }
+}
 if (!deployed) {
   console.log("\n→ deploying (solana program deploy)…");
   const r = spawnSync("solana", [
@@ -163,7 +176,7 @@ if (!deployed) {
     "--use-rpc",
   ], { stdio: "inherit" });
   if (r.status !== 0) die("deploy failed — re-run with --confirm to resume (an interrupted deploy leaves a buffer: `solana program show --buffers` / `solana program close --buffers` returns its SOL)");
-  const info = await conn.getAccountInfo(programId);
+  const info = await readAgain("reading the deployed program", () => conn.getAccountInfo(programId));
   if (!info?.executable) die("deploy reported success but the program isn't executable yet — re-run in a moment");
   console.log(`✓ deployed ${programId.toBase58()}`);
 }
@@ -180,7 +193,7 @@ if (needsUpgrade) {
     "--use-rpc",
   ], { stdio: "inherit" });
   if (r.status !== 0) die("upgrade failed — re-run with --confirm to resume (an interrupted upgrade leaves a buffer: `solana program show --buffers` / `solana program close --buffers` returns its SOL)");
-  if (!isLive(await conn.getAccountInfo(programData))) die("upgrade reported success but the live code isn't raider.so yet — re-run in a moment");
+  if (!isLive(await readAgain("reading the upgraded program", () => conn.getAccountInfo(programData)))) die("upgrade reported success but the live code isn't raider.so yet — re-run in a moment");
   console.log(`✓ upgraded ${programId.toBase58()} to raider.so`);
 }
 // Each step pays a priority fee and waits for its blockhash to run out (not a fixed 30 s) before
@@ -204,7 +217,7 @@ const send = async (label: string, ixP: Promise<Instruction>, { admin = false } 
       console.log(`✓ ${label}  ${sig}`);
       return;
     } catch (e) {
-      const st = (await conn.getSignatureStatuses([sig], { searchTransactionHistory: true })).value[0];
+      const st = (await readAgain(`${label} status`, () => conn.getSignatureStatuses([sig], { searchTransactionHistory: true }))).value[0];
       if (st && !st.err) { console.log(`✓ ${label}  ${sig}`); return; }
       if (st?.err) die(`${label} failed on chain: ${json(st.err)} (${sig})`);
       console.log(`… ${label} didn't land (attempt ${attempt}: ${(e as Error).message}) — retrying on a fresh blockhash`);
