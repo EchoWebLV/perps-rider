@@ -30,18 +30,18 @@ test("empty accounts don't count as held", () => {
 });
 
 test("findSgt finds the held SGT", async () => {
-  const a = Keypair.generate().publicKey.toBase58();
-  const b = Keypair.generate().publicKey.toBase58();
+  const a = (await Keypair.generate()).publicKey.toBase58();
+  const b = (await Keypair.generate()).publicKey.toBase58();
   const conn = {
     getParsedTokenAccountsByOwner: async () => ({ value: [tokenAcc(a, "1"), tokenAcc(b, "1")] }),
     getMultipleParsedAccounts: async (keys) => ({
       value: keys.map((k) => (k.toBase58() === b ? mintInfo(SGT_GROUP, SGT_GROUP, 7) : mintInfo("x", "y"))),
     }),
   };
-  assert.deepEqual(await findSgt(conn, Keypair.generate().publicKey.toBase58()), { mint: b, member: 7 });
+  assert.deepEqual(await findSgt(conn, (await Keypair.generate()).publicKey.toBase58()), { mint: b, member: 7 });
 });
 
 test("findSgt is null without one", async () => {
   const conn = { getParsedTokenAccountsByOwner: async () => ({ value: [] }), getMultipleParsedAccounts: async () => ({ value: [] }) };
-  assert.equal(await findSgt(conn, Keypair.generate().publicKey.toBase58()), null);
+  assert.equal(await findSgt(conn, (await Keypair.generate()).publicKey.toBase58()), null);
 });

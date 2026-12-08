@@ -1,4 +1,4 @@
-// Polyfills first (web3.js wants crypto.getRandomValues and Buffer), then the app.
+// Polyfills first (crypto.getRandomValues, DOM events, crypto.subtle and Buffer for web3.js and Kit), then the app.
 import "./polyfill";
 import { registerRootComponent } from "expo";
 import App from "./src/App";

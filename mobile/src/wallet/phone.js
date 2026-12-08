@@ -3,21 +3,25 @@
 // reconnect skips the approval screen. Seed Vault signs without sending, so the app sends.
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as SecureStore from "expo-secure-store";
-import { PublicKey } from "@solana/web3.js";
-import { MobileWalletProvider, useMobileWallet } from "@wallet-ui/react-native-web3js";
+import { address, getTransactionDecoder, getTransactionEncoder } from "@solana/kit";
+import { PublicKey, VersionedTransaction } from "@solana/web3.js";
+import { MobileWalletProvider, useMobileWallet } from "@wallet-ui/react-native-kit";
 import { CHAIN, IDENTITY, RPC } from "../config";
 import { set } from "../store";
+import { errText } from "./flows";
+import { conn } from "./keys";
 
 const NAME = `paperwheels.mwa.${CHAIN.replace(/[^A-Za-z0-9._-]/g, "_")}`;
 
-// The library's cache: each account's publicKey comes back a PublicKey. A keystore error
-// counts as nothing saved on read and is swallowed on write (the library keeps its in-memory
-// authorization, so this run still works).
+// The library's cache: each account's address comes back a checked Kit address. Saves from the
+// web3.js build of the library also hold a "publicKey" (the same base58), dropped here. A keystore
+// error or a bad save counts as nothing saved on read and is swallowed on write (the library
+// keeps its in-memory authorization, so this run still works).
 const cache = {
   async get() {
     try {
       const s = await SecureStore.getItemAsync(NAME);
-      return s ? JSON.parse(s, (k, v) => (k === "publicKey" ? new PublicKey(v) : v)) : undefined;
+      return s ? JSON.parse(s, (k, v) => (k === "publicKey" ? undefined : k === "address" && typeof v === "string" ? address(v) : v)) : undefined;
     } catch {
       return undefined;
     }
@@ -26,9 +30,13 @@ const cache = {
   clear: () => SecureStore.deleteItemAsync(NAME).catch(() => {}),
 };
 
+// The library's client is our one Connection (it has the Kit rpc and rpcSubscriptions the library reads).
+const CLUSTER = /** @type {const} */ ({ id: CHAIN, url: RPC });
+const client = () => conn;
+
 export function PhoneWalletProvider({ children }) {
   return (
-    <MobileWalletProvider cache={cache} chain={CHAIN} endpoint={RPC} commitmentOrConfig="confirmed" identity={IDENTITY}>
+    <MobileWalletProvider cache={cache} cluster={CLUSTER} createClient={client} identity={IDENTITY}>
       <Follow />
       {children}
     </MobileWalletProvider>
@@ -37,10 +45,14 @@ export function PhoneWalletProvider({ children }) {
 
 /** Keeps store.phone = the adapter's account. */
 function Follow() {
-  const address = useMobileWallet().account?.publicKey?.toBase58() ?? null;
+  const address = useMobileWallet().account?.address ?? null;
   useEffect(() => set({ phone: address }), [address]);
   return null;
 }
+
+// The wallet speaks Kit transactions; the app builds web3.js ones. Both are the same wire bytes.
+const toKit = (tx) => getTransactionDecoder().decode(tx.serialize());
+const fromKit = (tx) => VersionedTransaction.deserialize(Uint8Array.from(getTransactionEncoder().encode(tx)));
 
 /** { publicKey, connection, connect(), disconnect(), signAll(txs), signAndSend(tx) }. signAndSend signs in
  *  the wallet, sends through our RPC and waits for "confirmed"; it returns the signature.
@@ -52,21 +64,23 @@ export function usePhoneWallet() {
   useLayoutEffect(() => {
     latest.current = w;
   });
-  const key = w.account?.publicKey?.toBase58() ?? null;
+  const key = w.account?.address ?? null;
   return useMemo(
     () => ({
-      publicKey: latest.current.account?.publicKey ?? null,
-      connection: latest.current.connection,
+      publicKey: key ? new PublicKey(key) : null,
+      connection: conn,
       connect: () => latest.current.connect(),
       disconnect: () => latest.current.disconnect(),
       /** Several transactions in one approval; they come back signed, in order, unsent. */
-      signAll: (txs) => latest.current.signTransactions(txs),
+      async signAll(txs) {
+        const signed = await latest.current.signTransactions(txs.map(toKit));
+        return signed.map(fromKit);
+      },
       async signAndSend(tx, { blockhash, lastValidBlockHeight }) {
-        const signed = await latest.current.signTransactions(tx);
-        const conn = latest.current.connection;
-        const sig = await conn.sendRawTransaction(signed.serialize(), { maxRetries: 3 });
+        const signed = await latest.current.signTransactions(toKit(tx));
+        const sig = await conn.sendRawTransaction(Uint8Array.from(getTransactionEncoder().encode(signed)), { maxRetries: 3n });
         const res = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-        if (res.value.err) throw new Error(`The transfer failed on chain: ${JSON.stringify(res.value.err)}`);
+        if (res.value.err) throw new Error(`The transfer failed on chain: ${errText(res.value.err)}`);
         return sig;
       },
     }),

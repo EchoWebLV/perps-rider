@@ -4,12 +4,13 @@
 // adds the blockhash, signs and sends.
 
 import { ComputeBudgetProgram, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { createNoopSigner } from "@solana/kit";
 import {
-  TOKEN_PROGRAM_ID,
-  createAssociatedTokenAccountIdempotentInstruction,
-  createTransferCheckedInstruction,
-  getAssociatedTokenAddressSync,
-} from "@solana/spl-token";
+  TOKEN_PROGRAM_ADDRESS,
+  findAssociatedTokenPda,
+  getCreateAssociatedTokenIdempotentInstruction,
+  getTransferCheckedInstruction,
+} from "@solana-program/token";
 
 export const LAMPORTS = 1_000_000_000;
 export const USDC_DECIMALS = 6;
@@ -20,6 +21,7 @@ export const GAS_LOW = 10_000_000;
 /** Compute for one top-up or cash-out (an ATA create, a token transfer, a SOL transfer). */
 export const CU_LIMIT = 60_000;
 
+/** @returns {Array<import("@solana/web3.js").TransactionInstruction | import("@solana/kit").Instruction>} */
 const budget = (priority) => [
   ComputeBudgetProgram.setComputeUnitLimit({ units: CU_LIMIT }),
   ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priority }),
@@ -27,6 +29,24 @@ const budget = (priority) => [
 
 const tx = (payer, blockhash, ixs) =>
   new VersionedTransaction(new TransactionMessage({ payerKey: payer, recentBlockhash: blockhash, instructions: ixs }).compileToV0Message());
+
+/** `owner`'s classic-Token account for `mint`, as an address string. Both take a PublicKey or an
+ *  address string (a web3.js 3 PublicKey is a Kit HasAddress). Off-curve owners are fine. */
+export const ataOf = async (mint, owner) => (await findAssociatedTokenPda({ mint, owner, tokenProgram: TOKEN_PROGRAM_ADDRESS }))[0];
+
+/** The instructions' signer for `key`: it marks the account as one that signs, and signs
+ *  nothing itself (the phone wallet or the game key signs the whole transaction later). */
+const signs = (key) => createNoopSigner(key.toBase58());
+
+/** Creates `to`'s USDC account if missing (paid by `from`), then moves `amount` to it. */
+async function usdcIxs(from, to, mint, amount) {
+  const [source, destination] = await Promise.all([ataOf(mint, from), ataOf(mint, to)]);
+  const payer = signs(from);
+  return [
+    getCreateAssociatedTokenIdempotentInstruction({ payer, ata: destination, owner: to, mint }),
+    getTransferCheckedInstruction({ source, mint, destination, authority: payer, amount: BigInt(amount), decimals: USDC_DECIMALS }),
+  ];
+}
 
 /** Lamports to send the game key with a USDC top-up so it holds GAS_TARGET; 0 while it has
  *  GAS_LOW or more. */
@@ -36,15 +56,12 @@ export const gasFor = (gameLamports) => (gameLamports >= GAS_LOW ? 0 : GAS_TARGE
  * Phone → game key. `stake` is "USDC" or "SOL"; `amount` in base units (micro-USDC or
  * lamports); `gas` extra lamports with USDC (gasFor). Paid and signed by the phone wallet.
  */
-export function topUpTx({ phone, game, stake, mint, amount, gas = 0, blockhash, priority }) {
+export async function topUpTx({ phone, game, stake, mint, amount, gas = 0, blockhash, priority }) {
   const ixs = budget(priority);
   if (stake === "SOL") {
     ixs.push(SystemProgram.transfer({ fromPubkey: phone, toPubkey: game, lamports: BigInt(amount) }));
   } else {
-    const from = getAssociatedTokenAddressSync(mint, phone);
-    const to = getAssociatedTokenAddressSync(mint, game);
-    ixs.push(createAssociatedTokenAccountIdempotentInstruction(phone, to, game, mint));
-    ixs.push(createTransferCheckedInstruction(from, mint, to, phone, BigInt(amount), USDC_DECIMALS, [], TOKEN_PROGRAM_ID));
+    ixs.push(...(await usdcIxs(phone, game, mint, amount)));
     if (gas > 0) ixs.push(SystemProgram.transfer({ fromPubkey: phone, toPubkey: game, lamports: BigInt(gas) }));
   }
   return tx(phone, blockhash, ixs);
@@ -56,14 +73,9 @@ export function topUpTx({ phone, game, stake, mint, amount, gas = 0, blockhash, 
  * balance minus this tx's fee exactly (cashOutLamports): a system account left with less than
  * rent is refused.
  */
-export function cashOutTx({ phone, game, mint, usdc = 0n, lamports = 0n, blockhash, priority }) {
+export async function cashOutTx({ phone, game, mint, usdc = 0n, lamports = 0n, blockhash, priority }) {
   const ixs = budget(priority);
-  if (BigInt(usdc) > 0n) {
-    const from = getAssociatedTokenAddressSync(mint, game);
-    const to = getAssociatedTokenAddressSync(mint, phone);
-    ixs.push(createAssociatedTokenAccountIdempotentInstruction(game, to, phone, mint));
-    ixs.push(createTransferCheckedInstruction(from, mint, to, game, BigInt(usdc), USDC_DECIMALS, [], TOKEN_PROGRAM_ID));
-  }
+  if (BigInt(usdc) > 0n) ixs.push(...(await usdcIxs(game, phone, mint, usdc)));
   if (BigInt(lamports) > 0n) ixs.push(SystemProgram.transfer({ fromPubkey: game, toPubkey: phone, lamports: BigInt(lamports) }));
   return tx(game, blockhash, ixs);
 }
@@ -71,7 +83,7 @@ export function cashOutTx({ phone, game, mint, usdc = 0n, lamports = 0n, blockha
 /** SOL to send in a cash-out that empties the key: its balance less the fee and, when the
  *  phone has no USDC account yet, that account's rent (the key pays it). 0 when that's
  *  nothing. `fee` is the RPC's getFeeForMessage for the same tx. */
-export function cashOutLamports({ balance, fee, ataRent = 0 }) {
+export function cashOutLamports({ balance, fee, ataRent = 0n }) {
   const left = BigInt(balance) - BigInt(fee) - BigInt(ataRent);
   return left > 0n ? left : 0n;
 }

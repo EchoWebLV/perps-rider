@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { followBalances, tokenAmount } from "../src/wallet/balances.js";
+import { ataOf } from "../src/wallet/transfers.js";
 
 const MINT = new PublicKey("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
 const tokenData = (amount) => {
@@ -15,7 +16,7 @@ const fakeConn = () => {
   return {
     subs,
     removed: [],
-    getBalance: async () => 5,
+    getBalance: async () => 5n, // web3.js 3 answers in bigints
     getAccountInfo: async () => ({ data: tokenData(7n) }),
     onAccountChange(key, cb) {
       subs.set(++next, { key, cb });
@@ -26,7 +27,10 @@ const fakeConn = () => {
     },
   };
 };
-const tick = () => new Promise((r) => setImmediate(r));
+// The ATA is derived asynchronously (crypto.subtle) before its read and subscription start.
+const settle = async () => {
+  for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+};
 
 test("tokenAmount reads the u64 at 64, 0 when gone", () => {
   assert.equal(tokenAmount(tokenData(123n)), 123n);
@@ -37,10 +41,13 @@ test("tokenAmount reads the u64 at 64, 0 when gone", () => {
 test("reads once, then follows pushes, then stops", async () => {
   const conn = fakeConn();
   const got = [];
-  const stop = followBalances(conn, Keypair.generate().publicKey, MINT, (p) => got.push(p));
-  await tick();
+  const owner = (await Keypair.generate()).publicKey;
+  const stop = followBalances(conn, owner, MINT, (p) => got.push(p));
+  await settle();
   assert.deepEqual(got, [{ sol: 5n }, { usdc: 7n }]);
   const [sol, ata] = [...conn.subs.values()];
+  assert.ok(sol.key.equals(owner));
+  assert.equal(ata.key.toBase58(), await ataOf(MINT, owner));
   sol.cb({ lamports: 9 });
   ata.cb({ data: tokenData(11n) });
   assert.deepEqual(got.slice(2), [{ sol: 9n }, { usdc: 11n }]);
@@ -52,6 +59,17 @@ test("reads once, then follows pushes, then stops", async () => {
 
 test("without a mint only SOL is followed", async () => {
   const conn = fakeConn();
-  followBalances(conn, Keypair.generate().publicKey, null, () => {});
+  followBalances(conn, (await Keypair.generate()).publicKey, null, () => {});
+  await settle();
   assert.equal(conn.subs.size, 1);
+});
+
+test("stopped before the ATA is known, it never subscribes to it", async () => {
+  const conn = fakeConn();
+  const got = [];
+  followBalances(conn, (await Keypair.generate()).publicKey, MINT, (p) => got.push(p))();
+  await settle();
+  assert.equal(conn.subs.size, 1, "only the SOL subscription, made at once");
+  assert.deepEqual(conn.removed, [1]);
+  assert.deepEqual(got, []);
 });

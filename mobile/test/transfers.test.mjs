@@ -1,43 +1,44 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey, SystemProgram, ComputeBudgetProgram } from "@solana/web3.js";
-import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { cashOutLamports, cashOutTx, fromBase, gasFor, GAS_TARGET, toBase, topUpTx } from "../src/wallet/transfers.js";
+import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
+import { ataOf, cashOutLamports, cashOutTx, fromBase, gasFor, GAS_TARGET, toBase, topUpTx } from "../src/wallet/transfers.js";
 
 const MINT = new PublicKey("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
 const BLOCKHASH = "11111111111111111111111111111111";
-const phone = Keypair.generate().publicKey;
-const game = Keypair.generate().publicKey;
+const phone = (await Keypair.generate()).publicKey;
+const game = (await Keypair.generate()).publicKey;
 const programs = (tx) => tx.message.compiledInstructions.map((ix) => tx.message.staticAccountKeys[ix.programIdIndex].toBase58());
 
-test("a SOL top-up is one transfer paid by the phone", () => {
-  const tx = topUpTx({ phone, game, stake: "SOL", amount: 5n, blockhash: BLOCKHASH, priority: 100_000 });
+test("a SOL top-up is one transfer paid by the phone", async () => {
+  const tx = await topUpTx({ phone, game, stake: "SOL", amount: 5n, blockhash: BLOCKHASH, priority: 100_000 });
   assert.ok(tx.message.staticAccountKeys[0].equals(phone));
   assert.deepEqual(programs(tx), [ComputeBudgetProgram.programId, ComputeBudgetProgram.programId, SystemProgram.programId].map(String));
 });
 
-test("a USDC top-up makes the game's ATA, sends USDC, and gas when asked", () => {
-  const tx = topUpTx({ phone, game, stake: "USDC", mint: MINT, amount: 1_000_000n, gas: 5, blockhash: BLOCKHASH, priority: 100_000 });
-  assert.deepEqual(programs(tx).slice(2), [ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, SystemProgram.programId].map(String));
+test("a USDC top-up makes the game's ATA, sends USDC, and gas when asked", async () => {
+  const tx = await topUpTx({ phone, game, stake: "USDC", mint: MINT, amount: 1_000_000n, gas: 5, blockhash: BLOCKHASH, priority: 100_000 });
+  assert.deepEqual(programs(tx).slice(2), [ASSOCIATED_TOKEN_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS, SystemProgram.programId].map(String));
   const keys = tx.message.staticAccountKeys.map(String);
-  assert.ok(keys.includes(getAssociatedTokenAddressSync(MINT, game).toBase58()));
+  assert.ok(keys.includes(await ataOf(MINT, game)));
+  assert.ok(keys.includes(await ataOf(MINT, phone)));
   assert.equal(tx.message.header.numRequiredSignatures, 1);
 });
 
-test("no gas instruction without gas", () => {
-  const tx = topUpTx({ phone, game, stake: "USDC", mint: MINT, amount: 1n, blockhash: BLOCKHASH, priority: 1 });
+test("no gas instruction without gas", async () => {
+  const tx = await topUpTx({ phone, game, stake: "USDC", mint: MINT, amount: 1n, blockhash: BLOCKHASH, priority: 1 });
   assert.equal(programs(tx).filter((p) => p === SystemProgram.programId.toBase58()).length, 0);
 });
 
-test("a cash-out is paid and signed by the game key only", () => {
-  const tx = cashOutTx({ phone, game, mint: MINT, usdc: 3n, lamports: 7n, blockhash: BLOCKHASH, priority: 100_000 });
+test("a cash-out is paid and signed by the game key only", async () => {
+  const tx = await cashOutTx({ phone, game, mint: MINT, usdc: 3n, lamports: 7n, blockhash: BLOCKHASH, priority: 100_000 });
   assert.ok(tx.message.staticAccountKeys[0].equals(game));
   assert.equal(tx.message.header.numRequiredSignatures, 1);
-  assert.deepEqual(programs(tx).slice(2), [ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, SystemProgram.programId].map(String));
+  assert.deepEqual(programs(tx).slice(2), [ASSOCIATED_TOKEN_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS, SystemProgram.programId].map(String));
 });
 
-test("a SOL-only cash-out has no token instructions", () => {
-  const tx = cashOutTx({ phone, game, mint: MINT, usdc: 0n, lamports: 7n, blockhash: BLOCKHASH, priority: 1 });
+test("a SOL-only cash-out has no token instructions", async () => {
+  const tx = await cashOutTx({ phone, game, mint: MINT, usdc: 0n, lamports: 7n, blockhash: BLOCKHASH, priority: 1 });
   assert.deepEqual(programs(tx).slice(2), [SystemProgram.programId.toBase58()]);
 });
 
@@ -50,6 +51,7 @@ test("gasFor tops up to the target only when low", () => {
 test("cashOutLamports leaves exactly the fee and rent", () => {
   assert.equal(cashOutLamports({ balance: 1_000_000, fee: 11_000 }), 989_000n);
   assert.equal(cashOutLamports({ balance: 1_000_000, fee: 11_000, ataRent: 2_039_280 }), 0n);
+  assert.equal(cashOutLamports({ balance: 1_000_000n, fee: 11_000n, ataRent: 0n }), 989_000n, "web3.js 3 answers in bigints");
 });
 
 test("toBase / fromBase", () => {
