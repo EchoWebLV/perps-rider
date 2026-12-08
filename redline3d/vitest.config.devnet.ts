@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 // vite-plugin-node-polyfills: that plugin (used by the browser build/main test
 // config) replaces `process` with a browser stub whose `process.env` is empty, which
 // breaks the test's real-env reads (ANCHOR_WALLET / HOME / RPC) and node:fs keypair
-// load. anchor/web3/spl-token are node-native and need no polyfill here. Run:
+// load. web3.js and Kit are node-native and need no polyfill here. Run:
 //   RAIDER_DEVNET=1 ANCHOR_WALLET=~/.config/solana/lazer-probe.json \
 //     npx vitest run --config vitest.config.devnet.ts
 const engineSrc = fileURLToPath(new URL("../packages/engine/src", import.meta.url));

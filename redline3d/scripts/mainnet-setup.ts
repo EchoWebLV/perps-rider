@@ -3,25 +3,28 @@
 // what it costs); `--confirm` sends. Every step is skipped when it is already done, so a
 // re-run after a failure picks up where it stopped.
 //
-//   vault run -- node scripts/mainnet-setup.mjs            # dry run
-//   vault run -- node scripts/mainnet-setup.mjs --confirm  # deploy + init + fund
+//   vault run -- npx tsx scripts/mainnet-setup.ts            # dry run
+//   vault run -- npx tsx scripts/mainnet-setup.ts --confirm  # deploy + init + fund
 //
-// Env: BASE_RPC (else ALCHEMY_RPC_URL from the vault), AUTHORITY_KEYPAIR (default
+// Env: BASE_RPC (else HELIUS_RPC_URL_5 from the vault), RAIDER_DIR (default ../onchain/raider),
+// AUTHORITY_KEYPAIR (default
 // ~/.config/solana/paperwheels-mainnet.json — the deployer, upgrade authority and pot
 // authority), HOUSE_FUND_USD (the pot's target: only the gap to it is sent, so a re-run never
 // funds twice; default: all USDC in the authority wallet).
-import anchor from "@anchor-lang/core";
-import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, LAMPORTS_PER_SOL } from "@solana/web3.js";
-import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { Buffer } from "node:buffer";
 import { readFileSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import idlJson from "../src/chain/idl/raider.json" with { type: "json" };
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, LAMPORTS_PER_SOL } from "@solana/web3.js";
+import type { Instruction } from "@solana/kit";
+import { associatedTokenAddress, findPda } from "../src/chain/pda";
+import { raiderIxs } from "../src/chain/raider-ixs";
+import { decodeFeedRegistryData, decodeHouseBalanceData, type FeedRegistry } from "../src/chain/raider-accounts";
 
 const CONFIRM = process.argv.includes("--confirm");
 const HERE = dirname(fileURLToPath(import.meta.url));
-const RAIDER = join(HERE, "../../onchain/raider");
+const RAIDER = process.env.RAIDER_DIR || join(HERE, "../../onchain/raider"); // the Anchor workspace: .mainnet/ and target/
 const PROGRAM_KEYPAIR = join(RAIDER, ".mainnet/raider-program.json");
 const PROGRAM_SO = join(RAIDER, "target/deploy-mainnet/raider.so"); // `cargo build-sbf --features mainnet`
 const EXPECTED_PROGRAM_ID = "Biep3y9gvqCdgWqfUSi1jAukHhM6bntBqhpGtP45iBEU"; // redline3d/src/chain/config.ts
@@ -36,59 +39,69 @@ const FEEDS = [
 ];
 const MAX_PAYOUT_PER_PLAYER_USD = 731.25; // a session till: 3 rounds × $10 × 24.375 (2.5% edge)
 
-const die = (msg) => { console.error(`\n✗ ${msg}`); process.exit(1); };
-const RPC = process.env.BASE_RPC || process.env.ALCHEMY_RPC_URL;
-if (!RPC) die("no RPC — run under `vault run --` (ALCHEMY_RPC_URL) or set BASE_RPC");
+const die = (msg: string): never => { console.error(`\n✗ ${msg}`); process.exit(1); };
+// RPC errors can hold bigints (web3.js 3); print them as numbers
+const json = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? Number(x) : x));
+const RPC = process.env.BASE_RPC || process.env.HELIUS_RPC_URL_5 || die("no RPC — run under `vault run --` (HELIUS_RPC_URL_5) or set BASE_RPC");
 const authPath = process.env.AUTHORITY_KEYPAIR || `${process.env.HOME}/.config/solana/paperwheels-mainnet.json`;
 if (!existsSync(authPath)) die(`authority keypair not found: ${authPath}`);
 if (!existsSync(PROGRAM_KEYPAIR)) die(`program keypair not found: ${PROGRAM_KEYPAIR}`);
 if (!existsSync(PROGRAM_SO)) die(`program binary not found: ${PROGRAM_SO} — run \`cargo build-sbf --features mainnet --sbf-out-dir ../../target/deploy-mainnet\` in onchain/raider/programs/raider`);
 
-const loadKp = (p) => Keypair.fromSecretKey(new Uint8Array(JSON.parse(readFileSync(p, "utf8"))));
-const authority = loadKp(authPath);
-const programId = loadKp(PROGRAM_KEYPAIR).publicKey;
+const loadKp = (p: string) => Keypair.fromSecretKey(new Uint8Array(JSON.parse(readFileSync(p, "utf8"))));
+const authority = await loadKp(authPath);
+const programId = (await loadKp(PROGRAM_KEYPAIR)).publicKey;
 if (programId.toBase58() !== EXPECTED_PROGRAM_ID) die(`program keypair is ${programId.toBase58()}, client expects ${EXPECTED_PROGRAM_ID}`);
 const so = readFileSync(PROGRAM_SO);
-if (!so.includes(programId.toBuffer())) die("raider.so was not built with --features mainnet (its declare_id isn't the mainnet program id)");
+if (!so.includes(Buffer.from(programId.toBytes()))) die("raider.so was not built with --features mainnet (its declare_id isn't the mainnet program id)");
 
 const conn = new Connection(RPC, { commitment: "confirmed" });
-const provider = new anchor.AnchorProvider(conn, new anchor.Wallet(authority), { commitment: "confirmed" });
-const program = new anchor.Program({ ...idlJson, address: programId.toBase58() }, provider);
-const pda = (...seeds) => PublicKey.findProgramAddressSync(seeds, programId)[0];
-const programData = PublicKey.findProgramAddressSync([programId.toBuffer()], LOADER)[0];
-const registry = pda(Buffer.from("feeds"));
-const house = pda(Buffer.from("house2"), USDC.toBuffer());
-const vaultAuthority = pda(Buffer.from("vault"), USDC.toBuffer());
-const vaultToken = getAssociatedTokenAddressSync(USDC, vaultAuthority, true);
-const authUsdc = getAssociatedTokenAddressSync(USDC, authority.publicKey);
+const ix = raiderIxs(programId);
+const programData = findPda([programId], LOADER);
+const registry = findPda(["feeds"], programId);
+const house = findPda(["house2", USDC], programId);
+const vaultAuthority = findPda(["vault", USDC], programId);
+const vaultToken = associatedTokenAddress(USDC, vaultAuthority);
+const authUsdc = associatedTokenAddress(USDC, authority.publicKey);
+
+/** The account's decoded data; null when it doesn't exist. Dies when it isn't a `name` of this program. */
+async function fetchAs<T>(pk: PublicKey, decode: (d: Uint8Array) => T | null, name: string): Promise<T | null> {
+  const info = await conn.getAccountInfo(pk);
+  if (!info || info.data.length === 0) return null;
+  if (!info.owner.equals(programId)) die(`${name} ${pk.toBase58()} is owned by ${info.owner.toBase58()}, not ${programId.toBase58()}`);
+  return decode(info.data) ?? die(`${pk.toBase58()} is not a ${name}`);
+}
+const fetchRegistry = () => fetchAs(registry, decodeFeedRegistryData, "FeedRegistry");
+const fetchPot = () => fetchAs(house, decodeHouseBalanceData, "HouseBalance");
+const feedOk = (reg: FeedRegistry | null, f: (typeof FEEDS)[number]) => {
+  const e = reg?.feeds?.[f.asset];
+  return !!e && e.enabled && e.feed === f.feed && Buffer.from(e.feedId).toString("hex") === f.feedId;
+};
 
 // ---- read the chain ----------------------------------------------------------
 if ((await conn.getGenesisHash()) !== MAINNET_GENESIS) die("RPC is not Solana mainnet");
-const sol = (lamports) => (lamports / LAMPORTS_PER_SOL).toFixed(4);
-const lamports = await conn.getBalance(authority.publicKey);
+const sol = (lamports: number) => (lamports / LAMPORTS_PER_SOL).toFixed(4);
+const lamports = Number(await conn.getBalance(authority.publicKey));
 const usdcBal = await conn.getTokenAccountBalance(authUsdc).then((r) => BigInt(r.value.amount)).catch(() => 0n);
 const programInfo = await conn.getAccountInfo(programId);
 const deployed = !!programInfo?.executable;
-let upgradeAuthority = null;
+let upgradeAuthority: PublicKey | null = null;
 if (deployed) {
   const pd = await conn.getAccountInfo(programData);
   // ProgramData: u32 tag(3) · u64 slot · Option<Pubkey> (1 byte tag + 32)
   if (pd && pd.data[12] === 1) upgradeAuthority = new PublicKey(pd.data.subarray(13, 45));
 }
-const reg = deployed ? await program.account.feedRegistry.fetchNullable(registry) : null;
-const pot = deployed ? await program.account.houseBalance.fetchNullable(house) : null;
-const feedsToSet = FEEDS.filter((f) => {
-  const e = reg?.feeds?.[f.asset];
-  return !(e && e.enabled && e.feed.toBase58() === f.feed && Buffer.from(e.feedId).toString("hex") === f.feedId);
-});
+const reg = deployed ? await fetchRegistry() : null;
+const pot = deployed ? await fetchPot() : null;
+const feedsToSet = FEEDS.filter((f) => !feedOk(reg, f));
 // HOUSE_FUND_USD is the pot's target balance: send only what it is short of (re-runs top up, never double)
 const fundBase = process.env.HOUSE_FUND_USD
-  ? (() => { const target = BigInt(Math.round(Number(process.env.HOUSE_FUND_USD) * 1e6)); const have = pot ? BigInt(pot.balance.toString()) : 0n; return target > have ? target - have : 0n; })()
+  ? (() => { const target = BigInt(Math.round(Number(process.env.HOUSE_FUND_USD) * 1e6)); const have = pot ? pot.balance : 0n; return target > have ? target - have : 0n; })()
   : usdcBal;
 
 // what a fresh deploy locks up: ProgramData (45-byte header + .so) and the 36-byte program
 // account stay as rent; the write buffer (37 + .so) is refunded when the deploy finishes
-const rent = (n) => conn.getMinimumBalanceForRentExemption(n);
+const rent = async (n: number) => Number(await conn.getMinimumBalanceForRentExemption(n));
 const deployRent = deployed ? 0 : (await rent(45 + so.length)) + (await rent(36));
 const deployPeak = deployed ? 0 : deployRent + (await rent(37 + so.length));
 const TX_HEADROOM = 0.05 * LAMPORTS_PER_SOL; // deploy write txs + init/fund fees + the pot's ATA/PDA rent
@@ -101,9 +114,9 @@ console.log(`  feed registry ${registry.toBase58()}  ${reg ? `exists, ${3 - feed
 console.log(`  USDC pot     ${house.toBase58()}  ${pot ? `balance $${(Number(pot.balance) / 1e6).toFixed(2)} · locked $${(Number(pot.locked) / 1e6).toFixed(2)}` : "missing"}`);
 if (deployed && upgradeAuthority && !upgradeAuthority.equals(authority.publicKey))
   die(`the program's upgrade authority is ${upgradeAuthority.toBase58()}, not this authority — init_house/init_feed_registry would fail`);
-if (reg && !reg.authority.equals(authority.publicKey)) die(`feed registry authority is ${reg.authority.toBase58()}, not this authority`);
+if (reg && reg.authority !== authority.publicKey.toBase58()) die(`feed registry authority is ${reg.authority}, not this authority`);
 
-const steps = [];
+const steps: string[] = [];
 if (!deployed) steps.push(`deploy raider.so (${(so.length / 1024).toFixed(0)} KB): ${sol(deployRent)} SOL stays as rent, ${sol(deployPeak)} SOL needed during the deploy`);
 if (!reg) steps.push("init_feed_registry");
 for (const f of feedsToSet) steps.push(`set_feed ${f.name} → ${f.feed}`);
@@ -111,7 +124,7 @@ if (!pot) steps.push("init_house (USDC pot + vault)");
 if (fundBase > 0n) steps.push(`fund_house $${(Number(fundBase) / 1e6).toFixed(2)} USDC — covers ${Math.floor(Number(fundBase) / 1e6 / MAX_PAYOUT_PER_PLAYER_USD)} players at the $10 max bet at once`);
 console.log(`\nSteps:\n${steps.length ? steps.map((s, i) => `  ${i + 1}. ${s}`).join("\n") : "  nothing to do"}`);
 
-const short = [];
+const short: string[] = [];
 if (lamports < solNeeded) short.push(`send ${sol(solNeeded - lamports)} more SOL to ${authority.publicKey.toBase58()} (needs ~${sol(solNeeded)})`);
 if (fundBase > usdcBal) short.push(`send $${(Number(fundBase - usdcBal) / 1e6).toFixed(2)} more USDC to ${authority.publicKey.toBase58()}`);
 if (fundBase === 0n && !pot) short.push(`no USDC to fund the pot — send USDC to ${authority.publicKey.toBase58()} (each $${MAX_PAYOUT_PER_PLAYER_USD} lets one more player bet $10 at once)`);
@@ -142,56 +155,46 @@ if (!deployed) {
 // calling it failed. A step whose blockhash expired unconfirmed can never land, so only then is it
 // re-signed on a fresh blockhash — fund_house can't go out twice.
 const PRIORITY = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_000 });
-const send = async (label, builder) => {
-  const tx = await builder.preInstructions([PRIORITY]).transaction();
-  tx.feePayer = authority.publicKey;
+const send = async (label: string, ixP: Promise<Instruction>, { admin = false } = {}) => {
+  const built = await ixP;
+  // init_feed_registry / init_house check the caller is the upgrade authority through the
+  // program and its ProgramData account; the builder fills both in, so make sure they're ours
+  const has = (pk: PublicKey) => built.accounts?.some((m) => m.address === pk.toBase58());
+  if (admin && !(has(programId) && has(programData))) die(`${label}: the instruction doesn't carry ${programId.toBase58()} and its ProgramData ${programData.toBase58()}`);
   for (let attempt = 1; attempt <= 3; attempt++) {
     const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
-    tx.recentBlockhash = blockhash;
-    tx.sign(authority);
-    const sig = await conn.sendRawTransaction(tx.serialize());
+    const tx = new Transaction({ feePayer: authority.publicKey, blockhash, lastValidBlockHeight }).add(PRIORITY, built);
+    await tx.sign(authority);
+    const sig = await conn.sendRawTransaction(await tx.serialize());
     try {
       const r = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-      if (r.value.err) die(`${label} failed on chain: ${JSON.stringify(r.value.err)} (${sig})`);
+      if (r.value.err) die(`${label} failed on chain: ${json(r.value.err)} (${sig})`);
       console.log(`✓ ${label}  ${sig}`);
       return;
     } catch (e) {
       const st = (await conn.getSignatureStatuses([sig], { searchTransactionHistory: true })).value[0];
       if (st && !st.err) { console.log(`✓ ${label}  ${sig}`); return; }
-      if (st?.err) die(`${label} failed on chain: ${JSON.stringify(st.err)} (${sig})`);
-      console.log(`… ${label} didn't land (attempt ${attempt}: ${e.message}) — retrying on a fresh blockhash`);
+      if (st?.err) die(`${label} failed on chain: ${json(st.err)} (${sig})`);
+      console.log(`… ${label} didn't land (attempt ${attempt}: ${(e as Error).message}) — retrying on a fresh blockhash`);
     }
   }
   die(`${label} didn't land after 3 tries — re-run with --confirm to resume`);
 };
-if (!(await program.account.feedRegistry.fetchNullable(registry))) {
-  await send("init_feed_registry", program.methods.initFeedRegistry().accountsStrict({
-    authority: authority.publicKey, registry, systemProgram: SystemProgram.programId, program: programId, programData,
-  }));
+if (!(await fetchRegistry())) {
+  await send("init_feed_registry", ix.initFeedRegistry({ authority: authority.publicKey, registry }), { admin: true });
 }
 for (const f of feedsToSet) {
-  await send(`set_feed ${f.name}`, program.methods
-    .setFeed(f.asset, new PublicKey(f.feed), Array.from(Buffer.from(f.feedId, "hex")), true)
-    .accountsStrict({ authority: authority.publicKey, registry }));
+  await send(`set_feed ${f.name}`, ix.setFeed({ authority: authority.publicKey, registry }, { asset: f.asset, feed: new PublicKey(f.feed), feedId: Buffer.from(f.feedId, "hex"), enabled: true }));
 }
-if (!(await program.account.houseBalance.fetchNullable(house))) {
-  await send("init_house", program.methods.initHouse().accountsStrict({
-    authority: authority.publicKey, mint: USDC, house, vaultAuthority, vaultToken,
-    tokenProgram: TOKEN_PROGRAM_ID, associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId,
-    program: programId, programData,
-  }));
+if (!(await fetchPot())) {
+  await send("init_house", ix.initHouse({ authority: authority.publicKey, mint: USDC, house, vaultAuthority, vaultToken }), { admin: true });
 }
 if (fundBase > 0n) {
-  await send(`fund_house $${(Number(fundBase) / 1e6).toFixed(2)}`, program.methods.fundHouse(new anchor.BN(fundBase.toString())).accountsStrict({
-    funder: authority.publicKey, mint: USDC, house, funderToken: authUsdc, vaultAuthority, vaultToken, tokenProgram: TOKEN_PROGRAM_ID,
-  }));
+  await send(`fund_house $${(Number(fundBase) / 1e6).toFixed(2)}`, ix.fundHouse({ funder: authority.publicKey, mint: USDC, house, funderToken: authUsdc, vaultAuthority, vaultToken }, fundBase));
 }
 
 // ---- verify ----------------------------------------------------------------------
-const regAfter = await program.account.feedRegistry.fetch(registry);
-for (const f of FEEDS) {
-  const e = regAfter.feeds[f.asset];
-  if (!(e.enabled && e.feed.toBase58() === f.feed && Buffer.from(e.feedId).toString("hex") === f.feedId)) die(`feed ${f.name} did not stick`);
-}
-const potAfter = await program.account.houseBalance.fetch(house);
+const regAfter = await fetchRegistry();
+for (const f of FEEDS) if (!feedOk(regAfter, f)) die(`feed ${f.name} did not stick`);
+const potAfter = (await fetchPot()) ?? die("the USDC pot is missing after init_house");
 console.log(`\n✓ PaperWheels is set up on mainnet: program ${programId.toBase58()}, 3 feeds bound, USDC pot $${(Number(potAfter.balance) / 1e6).toFixed(2)} (locked $${(Number(potAfter.locked) / 1e6).toFixed(2)})`);

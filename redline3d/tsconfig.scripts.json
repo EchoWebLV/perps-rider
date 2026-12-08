@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "target": "ES2022", "lib": ["ES2022", "DOM"], "types": ["node", "vite/client"], "noEmit": true },
+  "include": ["scripts/bootstrap-devnet.ts", "scripts/fund-wallet.ts", "scripts/mainnet-setup.ts"]
+}

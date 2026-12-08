@@ -93,7 +93,7 @@ export function raiderIxs(programId: Addr) {
     sliceFromPot: (a: { owner: Addr; mint: Addr; master: Addr; till: Addr }, slice: number | bigint): Promise<Instruction> =>
       getSliceFromPotInstructionAsync({ owner: signer(a.owner), mint: addr(a.mint), master: addr(a.master), till: addr(a.till), slice: BigInt(slice) }, config),
 
-    // --- operator instructions (scripts/bootstrap-devnet.mjs, scripts/mainnet-setup.mjs)
+    // --- operator instructions (scripts/bootstrap-devnet.ts, scripts/mainnet-setup.ts)
     initFeedRegistry: (a: { authority: Addr; registry: Addr }): Promise<Instruction> =>
       getInitFeedRegistryInstructionAsync({ authority: signer(a.authority), registry: addr(a.registry) }, config),
     setFeed: (a: { authority: Addr; registry: Addr }, f: FeedArgs): Promise<Instruction> =>

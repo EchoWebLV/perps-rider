@@ -162,7 +162,7 @@ describe.skipIf(!RUN)("chain-round devnet loop", () => {
   // --- multi-asset: the registry must be readable INSIDE the ER (Task 0b probe) ---
   // A fresh mint/house is delegated per test; the GLOBAL [b"feeds"] registry is NOT
   // delegated (it stays on L1). open() reads it in-rollup — if these pass, clone-on-read
-  // works → Option A. (Run scripts/bootstrap-devnet.mjs once so the registry exists.)
+  // works → Option A. (Run scripts/bootstrap-devnet.ts once so the registry exists.)
   const mkEnv = async () => {
     const conn = devnetConn();
     const funder = await loadFunder();

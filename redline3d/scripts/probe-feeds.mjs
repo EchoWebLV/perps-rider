@@ -19,7 +19,8 @@ const PYTH = new PublicKey("PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd");
 const er = new Connection("https://devnet.magicblock.app", "confirmed");
 
 // Decode the PriceUpdateV2 the same way price.rs does.
-function decode(buf) {
+function decode(data) {
+  const buf = Buffer.from(data); // web3.js 3 hands back a Uint8Array
   let o = 8; o += 32; const tag = buf[o]; o += 1; if (tag === 0) o += 1;
   const feed_id = Buffer.from(buf.subarray(o, o + 32)); o += 32;
   const price = buf.readBigInt64LE(o); o += 8; o += 8;
