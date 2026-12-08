@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="redline3d/public/loadingscreen.png" alt="Perps Rider" width="720" />
+  <img src="redline3d/public/og.png" alt="PaperWheels: a red car on a paper-drawn desert road, PaperWheels logo top right" width="720" />
 </p>
 
-<h1 align="center">Perps Rider</h1>
+<h1 align="center">PaperWheels</h1>
 
 <p align="center">
-  A live perpetual-futures position you drive through a synthwave arcade racer.
+  A real perp you drive.
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
   Solana Devnet
 </p>
 
-Perps Rider turns a leveraged BTC, ETH, or SOL position into a driving game. Direction chooses LONG or SHORT, the tachometer controls leverage, live Pyth prices move the position, and the on-chain program decides liquidation, cap, timeout, and payout on a MagicBlock Ephemeral Rollup.
+PaperWheels turns a leveraged BTC, ETH, or SOL position into a driving game. Direction chooses LONG or SHORT, the tachometer controls leverage, live Pyth prices move the position, and the on-chain program decides liquidation, cap, timeout, and payout on a MagicBlock Ephemeral Rollup.
 
 The repository contains the Three.js game, Railway-backed account service, two Anchor programs, Android/Seeker packaging, deterministic economics, simulations, and verification evidence.
 
