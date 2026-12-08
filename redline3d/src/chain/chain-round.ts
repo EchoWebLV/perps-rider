@@ -24,7 +24,8 @@ const ER_SLOT_MS = 50;
 
 /** Poll getSignatureStatuses until the tx is confirmed (or finalized) and return the slot it
  *  landed in. Throws the tx's own error if it landed and failed, or after `timeoutMs` if it
- *  never confirmed. */
+ *  never confirmed. A status read that fails (an RPC 429 past web3.js's own retries, a dropped
+ *  connection) says nothing about the tx, so polling goes on; the timeout error names the last one. */
 export async function confirmSignature(
   conn: Pick<Connection, "getSignatureStatuses">,
   sig: string,
@@ -32,15 +33,25 @@ export async function confirmSignature(
 ): Promise<number> {
   const start = Date.now();
   const timeoutMs = opts.timeoutMs ?? 60_000;
+  let readError: unknown = null;
   for (;;) {
-    const st = (await conn.getSignatureStatuses([sig])).value[0];
+    let st: Awaited<ReturnType<typeof conn.getSignatureStatuses>>["value"][number] = null;
+    try {
+      st = (await conn.getSignatureStatuses([sig])).value[0];
+      readError = null;
+    } catch (e) {
+      readError = e;
+    }
     if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) {
       if (st.err) throw new Error(`tx ${sig} failed: ${JSON.stringify(st.err, jsonBigint)}`);
       return Number(st.slot);
     }
     const age = Date.now() - start;
-    if (age >= timeoutMs) throw new Error(`tx ${sig} not confirmed within ${Math.round(timeoutMs / 1000)}s`);
-    await sleep(age < CONFIRM_FAST_MS ? opts.gapMs : 1000);
+    if (age >= timeoutMs) {
+      const last = readError ? ` (last status read failed: ${(readError as Error)?.message ?? String(readError)})` : "";
+      throw new Error(`tx ${sig} not confirmed within ${Math.round(timeoutMs / 1000)}s${last}`);
+    }
+    await sleep(readError || age >= CONFIRM_FAST_MS ? 1000 : opts.gapMs);
   }
 }
 

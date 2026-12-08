@@ -32,7 +32,8 @@ export async function sendIxs(conn: Connection, ixs: Array<Instruction | Transac
   await tx.sign(...signers);
   const sig = await conn.sendRawTransaction(await tx.serialize(), { skipPreflight: true });
   for (let i = 0; i < 60; i++) {
-    const status = (await conn.getSignatureStatuses([sig])).value[0];
+    // a failed status read (a public-RPC 429) says nothing about the tx: look again
+    const status = await conn.getSignatureStatuses([sig]).then((r) => r.value[0], () => null);
     if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
       if (status.err) throw new Error(`tx ${sig} failed: ${JSON.stringify(status.err, (_k, v) => (typeof v === "bigint" ? Number(v) : v))}`);
       return sig;

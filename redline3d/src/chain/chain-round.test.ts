@@ -227,6 +227,29 @@ describe("confirmSignature (HTTP status poll after send)", () => {
     await expect(confirmSignature(conn as any, SIG, { gapMs: 50 })).resolves.toBe(123_456);
   });
 
+  it("keeps polling through a failed status read (an RPC 429), so a landed tx still confirms", async () => {
+    let calls = 0;
+    const conn = {
+      getSignatureStatuses: vi.fn(async () => {
+        calls++;
+        if (calls <= 2) throw new Error("HTTP error (429): Too Many Requests");
+        return { value: [{ confirmationStatus: "confirmed", err: null, slot: 77n }] };
+      }),
+    };
+    const p = confirmSignature(conn as any, SIG, { gapMs: 50 });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(p).resolves.toBe(77);
+    expect(calls).toBe(3);
+  });
+
+  it("gives up at the timeout with the last read error when every status read fails", async () => {
+    const conn = { getSignatureStatuses: vi.fn(async () => { throw new Error("HTTP error (429): Too Many Requests"); }) };
+    const p = confirmSignature(conn as any, SIG, { gapMs: 50, timeoutMs: 5_000 });
+    const failed = expect(p).rejects.toThrow(/not confirmed within 5s.*429/);
+    await vi.advanceTimersByTimeAsync(6_000);
+    await failed;
+  });
+
   it("slows to one look a second once the tx is 3 s old, and gives up at the timeout", async () => {
     const conn = statusConn(Infinity);
     const p = confirmSignature(conn as any, SIG, { gapMs: 50, timeoutMs: 10_000 });
