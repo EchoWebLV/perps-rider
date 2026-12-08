@@ -1,4 +1,4 @@
-import { BorshAccountsCoder, type Idl } from "@coral-xyz/anchor";
+import { BorshAccountsCoder, type Idl } from "@anchor-lang/core";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { Buffer } from "buffer";
 import type { PresenceHighway, PresencePlayer } from "../core/presence";

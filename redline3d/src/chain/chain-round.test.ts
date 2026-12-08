@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import * as anchor from "@coral-xyz/anchor";
+import * as anchor from "@anchor-lang/core";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { deriveRaiderPdas, rawToHuman, roundToSnap, actionResultFromSnap, maxPayoutBase, roundKey, HIGHWAY_DURATION_SENTINEL, isHighwayRound } from "./chain-round";
 import { classifyDelegateState, DelegateBusyError, seatReleaseAt, delegationSlotOf, IDLE_RELEASE_SECS, confirmSignature, createFeedCache, waitForOwners } from "./chain-round";

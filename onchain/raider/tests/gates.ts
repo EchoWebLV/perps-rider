@@ -10,7 +10,7 @@
 // fully delegated session; the L1-only InsufficientPlayerBalance runs on an
 // UN-delegated player (withdraw is an L1 instruction). All pass the REAL BTC
 // feed so the address pin passes and the BODY's gate is what rejects.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,

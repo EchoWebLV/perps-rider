@@ -1,5 +1,5 @@
 [toolchain]
-anchor_version = "0.32.3"
+anchor_version = "1.2.2"
 package_manager = "yarn"
 
 [features]
@@ -13,12 +13,11 @@ crate_roll = "9MLzyBc2Nz4sqcnPnCsejMRGGnKMi9nepU3fSE1ZJUgG"
 [programs.mainnet]
 raider = "Biep3y9gvqCdgWqfUSi1jAukHhM6bntBqhpGtP45iBEU"
 
-[registry]
-url = "https://api.apr.dev"
-
 [provider]
 cluster = "devnet"
 wallet = "~/.config/solana/lazer-probe.json"
 
 [scripts]
 test = "yarn run ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"
+
+[hooks]

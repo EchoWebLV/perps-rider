@@ -14,7 +14,7 @@
 // at all — its cadence is the validator schedule interval (50ms-1s, Task 8) — so
 // this client-tick latency is the keeper-path figure; the crank-path figure is the
 // schedule interval.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,

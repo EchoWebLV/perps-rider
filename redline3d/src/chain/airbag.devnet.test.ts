@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import anchor from "@coral-xyz/anchor";
+import anchor from "@anchor-lang/core";
 import { Connection, PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { createMint, getOrCreateAssociatedTokenAccount, getAssociatedTokenAddressSync, mintTo, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { readFileSync } from "node:fs";
@@ -91,14 +91,17 @@ describe.skipIf(!RUN)("airbag liq refund (devnet)", () => {
 
     // Recompute the wreck equity from the round's own stamped integers, settle.rs-style,
     // and assert the payout is EXACTLY the airbag formula: payout(stake, min(refund, eq)).
-    const ratio = (snap!.exitRaw * SCALE) / snap!.entryRaw;
+    // settle.rs rebank_fp rounds the price ratio in the house's favor: floor for a long, ceil for a short.
+    const num = snap!.exitRaw * SCALE;
+    const den = snap!.entryRaw;
+    const ratio = snap!.dir >= 0 ? num / den : (num + den - 1n) / den;
     const seg = BigInt(snap!.dir) * BigInt(snap!.lev) * (ratio - SCALE);
     let eq = SCALE + snap!.banked + seg;
     if (eq < 0n) eq = 0n;
     const minEq = eq < 200_000n ? eq : 200_000n;
-    const expected = (STAKE * minEq * 950_000n) / SCALE / SCALE;
+    const expected = (STAKE * minEq * 975_000n) / SCALE / SCALE; // EDGE_FP 2.5% (5% until 2026-10-13)
     expect(snap!.payout).toBe(expected);
-    expect(snap!.payout).toBeLessThanOrEqual(190_000n); // never more than 19% of stake (20% × 0.95 edge)
+    expect(snap!.payout).toBeLessThanOrEqual(195_000n); // never more than 19.5% of stake (20% × 0.975)
 
     // conservation on the ER ledger across the liq round: balance = before − stake + refund
     expect(await chain.readPlayerBalance(true)).toBe(balBefore - STAKE + snap!.payout);

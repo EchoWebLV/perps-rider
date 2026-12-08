@@ -14,7 +14,7 @@
 // Uses a FRESH session owner keypair per scenario (funded from ANCHOR_WALLET) so
 // player/house/round start fresh + program-owned each run. House is mint-scoped,
 // and each scenario uses a fresh mint, so houses never collide across runs.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,

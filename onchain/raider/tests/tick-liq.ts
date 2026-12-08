@@ -17,7 +17,7 @@
 // can time-cap every window — so each attempt re-opens a FRESH window (cheap, no
 // re-delegation) and we retry up to LIQ_ATTEMPTS times. Tune MAX_TICKS to the
 // deployed cap (see below).
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const {
   PublicKey,
   SystemProgram,

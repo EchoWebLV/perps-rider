@@ -38,7 +38,8 @@ export type CrateRoll = {
             "issuing for THIS program, can fulfill. (sdk 0.4.1 default; supersedes the deprecated",
             "global `VRF_PROGRAM_IDENTITY`. This is the SDK's documented `scoped_vrf_identity` pattern.)"
           ],
-          "signer": true
+          "signer": true,
+          "address": "EVBbtZBNz8TWabmqQWziu7PBhFzh4BXXRPXsGSUuLjBw"
         },
         {
           "name": "rollSlot",

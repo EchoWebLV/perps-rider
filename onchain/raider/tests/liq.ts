@@ -13,7 +13,7 @@
 // feed tick, close both. Assert AT LEAST ONE settles outcome=liq(2), payout=0,
 // with house.locked released and value conserved. Retry the whole round a few
 // times if a freak near-zero tick spares both sides.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,

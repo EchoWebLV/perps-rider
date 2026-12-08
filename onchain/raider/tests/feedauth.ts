@@ -21,7 +21,7 @@
 //
 // Reuses the exact init_house -> fund_house -> buy_in -> init_round ->
 // delegate_session setup the other ER drivers use.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,

@@ -26,7 +26,7 @@
 //      balance and the vault token balance both drop by the withdrawn amount.
 //   6. a NON-OWNER withdraw against the player PDA is REJECTED (ConstraintSeeds /
 //      has_one — a stranger derives a different PDA than the victim's).
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,

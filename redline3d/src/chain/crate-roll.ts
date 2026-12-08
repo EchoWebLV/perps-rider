@@ -2,7 +2,7 @@
 // session wallet, then poll the RollSlot PDA until MagicBlock's oracle fulfills OUR nonce.
 // Pure orchestration is factored behind CrateRollIo so the poll/nonce/timeout logic is unit-testable;
 // makeCrateRollIo binds the real anchor program (mirrors chain-round.ts's provider pattern).
-import * as anchor from "@coral-xyz/anchor";
+import * as anchor from "@anchor-lang/core";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { CHAIN } from "./config";
 import type { AnchorWalletLike } from "./anchor-wallet";

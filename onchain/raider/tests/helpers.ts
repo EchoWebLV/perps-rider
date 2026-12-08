@@ -6,7 +6,7 @@
 // them here keeps every driver settling against the SAME definitions and lets new
 // drivers (e.g. tests/lever.ts) reuse them without another copy. CommonJS
 // module.exports to match tests/keeper.ts.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey } = require("@solana/web3.js");
 
 // --- environment / RPC wiring (devnet + MagicBlock ER defaults) ---

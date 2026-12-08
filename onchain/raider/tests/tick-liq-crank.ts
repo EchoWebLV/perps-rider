@@ -17,7 +17,7 @@
 // entry is held long enough for the crank to observe the cross even on a calm,
 // mean-reverting feed. Each attempt re-opens a FRESH window (cheap, no
 // re-delegation) and re-schedules a fresh task_id; we retry up to ATTEMPTS times.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const {
   PublicKey,
   SystemProgram,

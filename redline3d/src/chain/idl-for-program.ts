@@ -1,4 +1,4 @@
-import type { Idl } from "@coral-xyz/anchor";
+import type { Idl } from "@anchor-lang/core";
 import { PublicKey } from "@solana/web3.js";
 
 /** The checked-in IDL is generated from the devnet build, so the program's own id is baked in

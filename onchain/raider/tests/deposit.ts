@@ -2,7 +2,7 @@
 // play balance, that the owner can withdraw it back, and — the load-bearing
 // non-custodial invariant — that a DIFFERENT keypair cannot withdraw the
 // victim's funds.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,

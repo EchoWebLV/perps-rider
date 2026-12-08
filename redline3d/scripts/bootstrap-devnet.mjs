@@ -2,7 +2,7 @@
 // (HouseBalance `[house, mint]` — the single shared bankroll; per-session tills are
 // carved off it automatically by slice_from_pot), fund it, and set up the feed registry.
 //   ANCHOR_WALLET=~/.config/solana/lazer-probe.json HOUSE_FUND=10000000000 node scripts/bootstrap-devnet.mjs
-import anchor from "@coral-xyz/anchor";
+import anchor from "@anchor-lang/core";
 import { PublicKey, SystemProgram, Connection, Transaction } from "@solana/web3.js";
 import { createMint, getOrCreateAssociatedTokenAccount, getAssociatedTokenAddressSync, mintTo, createAssociatedTokenAccountInstruction, createSyncNativeInstruction, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { readFileSync } from "node:fs";

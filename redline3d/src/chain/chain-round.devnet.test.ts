@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import anchor from "@coral-xyz/anchor";
+import anchor from "@anchor-lang/core";
 import { Connection, PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 import { createMint, getOrCreateAssociatedTokenAccount, getAssociatedTokenAddressSync, mintTo, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { readFileSync } from "node:fs";

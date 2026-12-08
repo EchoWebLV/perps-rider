@@ -16,8 +16,8 @@ use magicblock_magic_program_api::instruction::MagicBlockInstruction;
 // schedule-commit-and-undelegate CPI on the three PDAs.
 use ephemeral_rollups_sdk::ephem::commit_and_undelegate_accounts;
 
-// Mainnet is its own deploy (keypair in .mainnet/, gitignored): build it with
-// `anchor build -- --features mainnet`. Every other build is the devnet program.
+// Mainnet build: `cargo build-sbf --manifest-path programs/raider/Cargo.toml --features mainnet`. Never a plain
+// `anchor build`: Anchor 1.x rewrites both IDs to the keypair in target/deploy. Use --ignore-keys.
 #[cfg(feature = "mainnet")]
 declare_id!("Biep3y9gvqCdgWqfUSi1jAukHhM6bntBqhpGtP45iBEU");
 #[cfg(not(feature = "mainnet"))]
@@ -149,7 +149,7 @@ pub mod raider {
         // Real USDC owner -> vault, authorised by the owner's own signature.
         token::transfer(
             CpiContext::new(
-                ctx.accounts.token_program.to_account_info(),
+                ctx.accounts.token_program.key(),
                 Transfer {
                     from: ctx.accounts.owner_token.to_account_info(),
                     to: ctx.accounts.vault_token.to_account_info(),
@@ -194,7 +194,7 @@ pub mod raider {
         let seeds: &[&[u8]] = &[VAULT_SEED, mint.as_ref(), &[ctx.bumps.vault_authority]];
         token::transfer(
             CpiContext::new_with_signer(
-                ctx.accounts.token_program.to_account_info(),
+                ctx.accounts.token_program.key(),
                 Transfer {
                     from: ctx.accounts.vault_token.to_account_info(),
                     to: ctx.accounts.owner_token.to_account_info(),
@@ -281,7 +281,7 @@ pub mod raider {
     pub fn fund_house(ctx: Context<FundHouse>, amount: u64) -> Result<()> {
         token::transfer(
             CpiContext::new(
-                ctx.accounts.token_program.to_account_info(),
+                ctx.accounts.token_program.key(),
                 Transfer {
                     from: ctx.accounts.funder_token.to_account_info(),
                     to: ctx.accounts.vault_token.to_account_info(),
@@ -667,7 +667,7 @@ pub mod raider {
         let seeds: &[&[u8]] = &[VAULT_SEED, mint.as_ref(), &[ctx.bumps.vault_authority]];
         token::transfer(
             CpiContext::new_with_signer(
-                ctx.accounts.token_program.to_account_info(),
+                ctx.accounts.token_program.key(),
                 Transfer {
                     from: ctx.accounts.vault_token.to_account_info(),
                     to: ctx.accounts.authority_token.to_account_info(),
@@ -1288,4 +1288,20 @@ pub struct RoundEvent {
     pub equity_fp: i128,
     pub outcome: u8, // valid when kind == 3
     pub payout: u64, // valid when kind == 3
+}
+
+#[cfg(test)]
+mod program_id_tests {
+    use super::*;
+
+    /// `anchor build` (1.x) rewrites every `declare_id!` to whatever keypair sits in
+    /// target/deploy, the mainnet one included. A raider.so with the wrong ID fails every call
+    /// on the live program. Run with and without `--features mainnet`.
+    #[test]
+    fn program_id_is_the_deployed_one() {
+        #[cfg(feature = "mainnet")]
+        assert_eq!(crate::ID, pubkey!("Biep3y9gvqCdgWqfUSi1jAukHhM6bntBqhpGtP45iBEU"));
+        #[cfg(not(feature = "mainnet"))]
+        assert_eq!(crate::ID, pubkey!("FwUNcUaRbYGiWasHa6DA3xQaQJfZWCgH7UhDeBvoJcBv"));
+    }
 }

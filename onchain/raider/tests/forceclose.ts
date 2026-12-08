@@ -13,7 +13,7 @@
 // feature so MAX_ROUND_SECS is 8s (state.rs) instead of 300s — otherwise the
 // post-deadline path would need a 5-minute wait. The DEPLOYED program for this
 // test run MUST carry that feature.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,

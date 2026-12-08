@@ -10,7 +10,7 @@
 // ~/.config/solana/paperwheels-mainnet.json — the deployer, upgrade authority and pot
 // authority), HOUSE_FUND_USD (the pot's target: only the gap to it is sent, so a re-run never
 // funds twice; default: all USDC in the authority wallet).
-import anchor from "@coral-xyz/anchor";
+import anchor from "@anchor-lang/core";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { readFileSync, existsSync } from "node:fs";

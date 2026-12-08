@@ -14,7 +14,7 @@
 //      back the STORED round.{dir,lev,stake,entry_raw,exit_raw}, recompute with
 //      settleTs, and assert it equals BOTH the on-chain round.payout AND the
 //      credited player delta. The stored exit_raw makes this non-racy.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,

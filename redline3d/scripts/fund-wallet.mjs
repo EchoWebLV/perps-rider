@@ -2,7 +2,7 @@
 //   node scripts/fund-wallet.mjs <PLAYER_ADDRESS> <MINT_ADDRESS>
 // SOL is TRANSFERRED from the funder (the devnet airdrop faucet is unreliable and
 // frequently returns "Internal error"); USDC is minted by the funder (mint authority).
-import anchor from "@coral-xyz/anchor";
+import anchor from "@anchor-lang/core";
 import { PublicKey, Connection, LAMPORTS_PER_SOL, SystemProgram, Transaction } from "@solana/web3.js";
 import { getOrCreateAssociatedTokenAccount, mintTo } from "@solana/spl-token";
 import { readFileSync } from "node:fs";

@@ -1,6 +1,6 @@
 // Task 4 driver: create a 6-decimal SPL test mint, call init_house, and assert
 // the HouseBalance ledger PDA + the program-owned vault ATA both exist on devnet.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair } = require("@solana/web3.js");
 const {
   createMint,

@@ -26,10 +26,11 @@ test-short-deadline = []
 test-long-deadline = []
 
 [dependencies]
-anchor-lang = { version = "0.32.3", features = ["init-if-needed"] }
-anchor-spl = "0.32.3"
-ephemeral-rollups-sdk = { version = "0.18.1", features = ["anchor-compat"] }
-# Task 9: native MagicBlock crank (ScheduleTask) for the self-driving tick.
-# Versions proven by the Task-8 crank-probe spike (built+deployed GREEN on devnet).
-magicblock-magic-program-api = { version = "0.10.1", default-features = false }
+anchor-lang = { version = "1.2.2", features = ["init-if-needed"] }
+anchor-spl = "1.2.2"
+# 0.20.x is MagicBlock's SDK line for Validator v2 (mainnet eu/us/as run core 2.0.7, checked 2026-12-08).
+ephemeral-rollups-sdk = { version = "0.20.0", features = ["anchor"] }
+# Native MagicBlock crank (ScheduleTask) for the self-driving tick. 2.0.0 is the version SDK 0.20.0 uses;
+# ScheduleTask is still there (deprecated in favour of Hydra cranks, see the SDK's crank::legacy).
+magicblock-magic-program-api = { version = "2.0.0", default-features = false }
 bincode = "1.3"

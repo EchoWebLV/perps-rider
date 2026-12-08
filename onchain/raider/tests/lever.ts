@@ -13,7 +13,7 @@
 // Built on the SAME mint/house/session plumbing proven in tests/raider.ts and reusing
 // the ER workarounds from tests/tick-liq.ts (BASE_WS pin + sendIxHttp for the heavy
 // delegate_session tx). Single session (one mint/house/player/round).
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const {
   PublicKey,
   SystemProgram,

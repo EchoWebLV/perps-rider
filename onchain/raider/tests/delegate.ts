@@ -8,7 +8,7 @@
 // [b"round", owner] (per plan — NOT mint-scoped), so reusing the base wallet
 // would collide with a still-delegated round from a prior run; a fresh owner
 // sidesteps that and also models the real "each player = own wallet" topology.
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,

@@ -12,7 +12,7 @@
 //
 // Reuses the EXACT single-session ER setup proven in tests/flip.ts (mint/house/
 // buy_in/init_round/delegate via sendIxHttp HTTP-poll + BASE_WS pin).
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const {
   PublicKey,
   SystemProgram,

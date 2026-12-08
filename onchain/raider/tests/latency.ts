@@ -18,7 +18,7 @@
 // one-shot per round, and an already-delegated shared house cannot be
 // re-delegated), so we measure across N fresh rounds, 2 ER samples each:
 // open (cold-ish: first tx on the freshly delegated set) + close (warm).
-const anchor = require("@coral-xyz/anchor");
+const anchor = require("@anchor-lang/core");
 const { PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const {
   createMint,
