@@ -113,7 +113,7 @@ Local development can use in-memory PGlite. Durable local data uses Postgres as 
 
 ### Anchor programs
 
-The workspace pins Anchor 0.32.3 and Solana Devnet in `onchain/raider/Anchor.toml`. The Raider program uses `ephemeral-rollups-sdk` 0.18.1 and Crate Roll uses `ephemeral-vrf-sdk` 0.18.1.
+The workspace pins Anchor 1.2.2 and Solana Devnet in `onchain/raider/Anchor.toml`. The Raider program uses `ephemeral-rollups-sdk` 0.20.0 and Crate Roll uses `ephemeral-vrf-sdk` 0.20.0.
 
 ```bash
 cd onchain/raider
