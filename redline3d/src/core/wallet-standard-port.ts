@@ -1,22 +1,27 @@
 import { Buffer } from "buffer";
-import { StandardWalletAdapter } from "@solana/wallet-standard-wallet-adapter-base";
-import type { WalletAdapterCompatibleStandardWallet } from "@solana/wallet-adapter-base";
+import type { Wallet } from "@wallet-standard/base";
+import { StandardConnect } from "@wallet-standard/features";
+import { SolanaSignTransaction } from "@solana/wallet-standard-features";
+import { getChainForEndpoint } from "@solana/wallet-standard-util";
 import { Connection, VersionedTransaction } from "@solana/web3.js";
 import { getWallets } from "@wallet-standard/app";
 import type { SolanaWalletPort } from "./solana-wallet";
+import { standardWalletSession, type StandardWalletSession } from "./standard-wallet";
 import { CLUSTER } from "./cluster";
 
 const RPC_URL =
   (import.meta.env.VITE_SOLANA_RPC_URL as string | undefined) ??
   (CLUSTER === "mainnet" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com");
 
-function supportsSolanaChain(wallet: WalletAdapterCompatibleStandardWallet): boolean {
-  return wallet.chains.some((chain) => chain === "solana:mainnet" || chain === "solana:devnet");
+/** A wallet the game can use: connects and signs Solana transactions on mainnet or devnet
+ *  (what @solana/wallet-adapter-base's isWalletAdapterCompatibleStandardWallet checked). */
+function supportsSolanaChain(wallet: Wallet): boolean {
+  return StandardConnect in wallet.features && SolanaSignTransaction in wallet.features
+    && wallet.chains.some((chain) => chain === "solana:mainnet" || chain === "solana:devnet");
 }
 
-function pickWallet(): WalletAdapterCompatibleStandardWallet | null {
-  const wallets = getWallets().get() as readonly WalletAdapterCompatibleStandardWallet[];
-  const candidates = wallets.filter(supportsSolanaChain);
+function pickWallet(): Wallet | null {
+  const candidates = getWallets().get().filter(supportsSolanaChain);
   return (
     candidates.find((wallet) => /phantom|solflare|backpack/i.test(wallet.name)) ?? candidates[0] ?? null
   );
@@ -90,16 +95,16 @@ function signatureBytes(signature: Uint8Array | number[]): Uint8Array {
 }
 
 export function createWalletStandardPort(): SolanaWalletPort {
-  let adapter: StandardWalletAdapter | null = null;
+  let adapter: StandardWalletSession | null = null;
   let legacyProvider: LegacySolanaProvider | null = null;
   let active: "standard" | "legacy" | null = null;
   const connection = new Connection(RPC_URL, "confirmed");
 
-  const getStandardAdapter = (): StandardWalletAdapter | null => {
+  const getStandardAdapter = (): StandardWalletSession | null => {
     if (adapter) return adapter;
     const wallet = pickWallet();
     if (!wallet) return null;
-    adapter = new StandardWalletAdapter({ wallet });
+    adapter = standardWalletSession(wallet);
     return adapter;
   };
   const getLegacyProvider = (): LegacySolanaProvider | null => {
@@ -107,7 +112,7 @@ export function createWalletStandardPort(): SolanaWalletPort {
     return legacyProvider;
   };
   const requireConnectedProvider = ():
-    | { type: "standard"; adapter: StandardWalletAdapter }
+    | { type: "standard"; adapter: StandardWalletSession }
     | { type: "legacy"; provider: LegacySolanaProvider } => {
     if (active === "standard" && adapter) return { type: "standard", adapter };
     if (active === "legacy" && legacyProvider) return { type: "legacy", provider: legacyProvider };
@@ -129,16 +134,8 @@ export function createWalletStandardPort(): SolanaWalletPort {
     async connect() {
       const current = requireConnectedProvider();
       if (current.type === "standard") {
-        await current.adapter.connect();
-
-        if (!current.adapter.publicKey) {
-          throw new Error("wallet_connect_failed");
-        }
-
-        return {
-          address: current.adapter.publicKey.toBase58(),
-          label: current.adapter.name,
-        };
+        const address = await current.adapter.connect();
+        return { address, label: current.adapter.name };
       }
 
       const connected = await current.provider.connect();
@@ -158,7 +155,7 @@ export function createWalletStandardPort(): SolanaWalletPort {
     },
     currentAddress() {
       if (active === "legacy") return publicKeyToAddress(legacyProvider?.publicKey) ?? null;
-      return adapter?.publicKey?.toBase58() ?? null;
+      return adapter?.address() ?? null;
     },
     async signMessage(message) {
       const current = requireConnectedProvider();
@@ -170,35 +167,35 @@ export function createWalletStandardPort(): SolanaWalletPort {
         return signed instanceof Uint8Array ? signed : signatureBytes(signed.signature);
       }
 
-      if (!current.adapter.signMessage) {
-        throw new Error("wallet_sign_message_unsupported");
-      }
-
       return current.adapter.signMessage(message);
     },
     async signTransaction(txBase64) {
       const current = requireConnectedProvider();
+      if (current.type === "standard") {
+        const signed = await current.adapter.signTransaction(Buffer.from(txBase64, "base64"));
+        return Buffer.from(signed).toString("base64");
+      }
       const tx = VersionedTransaction.deserialize(Buffer.from(txBase64, "base64"));
-      if (current.type === "legacy") {
+      {
         if (!current.provider.signTransaction) {
           throw new Error("wallet_sign_transaction_unsupported");
         }
         const signedTx = await current.provider.signTransaction(tx);
         return Buffer.from(signedTx.serialize()).toString("base64");
       }
-
-      if (!current.adapter.signTransaction) {
-        throw new Error("wallet_sign_transaction_unsupported");
-      }
-
-      const signedTx = await current.adapter.signTransaction(tx);
-
-      return Buffer.from(signedTx.serialize()).toString("base64");
     },
     async signAndSendTransaction(txBase64) {
       const current = requireConnectedProvider();
+      if (current.type === "standard") {
+        return current.adapter.signAndSend(
+          Buffer.from(txBase64, "base64"),
+          getChainForEndpoint(RPC_URL),
+          { preflightCommitment: "confirmed", skipPreflight: false },
+          (signed) => connection.sendRawTransaction(signed, { skipPreflight: false, preflightCommitment: "confirmed" }),
+        );
+      }
       const tx = VersionedTransaction.deserialize(Buffer.from(txBase64, "base64"));
-      if (current.type === "legacy") {
+      {
         if (current.provider.signAndSendTransaction) {
           const res = await current.provider.signAndSendTransaction(tx);
           return typeof res === "string" ? res : res.signature;
@@ -209,8 +206,6 @@ export function createWalletStandardPort(): SolanaWalletPort {
         const signedTx = await current.provider.signTransaction(tx);
         return connection.sendRawTransaction(signedTx.serialize(), { skipPreflight: false });
       }
-
-      return current.adapter.sendTransaction(tx, connection, { skipPreflight: false });
     },
   };
 }
