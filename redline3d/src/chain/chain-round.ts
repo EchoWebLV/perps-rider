@@ -226,7 +226,14 @@ export const HIGHWAY_DURATION_SENTINEL = -1;
  *  the tx ran (an open, a force close). The feed is re-posted every slot, so a moment later the
  *  same tx goes through. */
 export function isStalePrice(e: unknown): boolean {
-  return /\bStalePrice\b|"Custom":\s*6000\b/.test(String((e as Error | null)?.message ?? ""));
+  return isRaiderError(e, "StalePrice", 6000);
+}
+
+/** Whether `e` is the raider program's error `name` (#`code`). A tx sent without preflight fails
+ *  at confirm with only {"Custom": code} (confirmSignature), so the code is what usually matches;
+ *  the name matches a simulated error's logs. */
+export function isRaiderError(e: unknown, name: string, code: number): boolean {
+  return new RegExp(`\\b${name}\\b|"Custom":\\s*${code}\\b`).test(String((e as Error | null | undefined)?.message ?? ""));
 }
 
 export function isHighwayRound(round: Pick<RoundSnap, "status" | "deadlineTs">): boolean {
@@ -475,7 +482,7 @@ export function createChainRound(deps: { wallet: TxWallet; mint: PublicKey }): C
         await sendWithFeed((priceUpdate) => ixs.cancelPending(roundAccounts(priceUpdate)));
         return;
       } catch (e) {
-        if (tries > 0 || !/\bNotYetExpired\b/.test(String((e as Error).message))) throw e;
+        if (tries > 0 || !isRaiderError(e, "NotYetExpired", 6008)) throw e;
       }
     }
   }
@@ -683,7 +690,7 @@ export function createChainRound(deps: { wallet: TxWallet; mint: PublicKey }): C
       try {
         await send(baseConn, [ixs.sliceFromPot({ owner, mint, master: pdas.master, till: pdas.till }, slice)]);
       } catch (e) {
-        if (String((e as Error).message).includes("HouseUndercapitalized")) {
+        if (isRaiderError(e, "HouseUndercapitalized", 6005)) {
           throw new BankrollFullError("Tables are full right now — try again in a moment.");
         }
         throw e;

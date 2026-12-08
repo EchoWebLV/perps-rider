@@ -5,7 +5,8 @@ import { PublicKey } from "@solana/web3.js";
 import { deriveRaiderPdas, rawToHuman, roundToSnap, actionResultFromSnap, maxPayoutBase, roundKey, HIGHWAY_DURATION_SENTINEL, isHighwayRound } from "./chain-round";
 import { classifyDelegateState, DelegateBusyError, seatReleaseAt, delegationSlotOf, IDLE_RELEASE_SECS, confirmSignature, createFeedCache, waitForOwners } from "./chain-round";
 import { houseAvailOf, playerBalanceOf, roundSnapOf, tokenAmountOf } from "./chain-round";
-import { isStalePrice } from "./chain-round";
+import { isRaiderError, isStalePrice } from "./chain-round";
+import raiderIdl from "./idl/raider.json";
 import { getHouseBalanceEncoder, getPlayerBalanceEncoder, getRoundEncoder } from "./generated/raider";
 import { CHAIN } from "./config";
 
@@ -128,6 +129,25 @@ describe("isStalePrice (RaiderError::StalePrice, #6000)", () => {
     expect(isStalePrice(new Error('tx 5x failed: {"InstructionError":[1,{"Custom":60001}]}'))).toBe(false);
     expect(isStalePrice(new Error("tx 5x not confirmed within 30s"))).toBe(false);
     expect(isStalePrice(null)).toBe(false);
+  });
+});
+
+describe("isRaiderError (a program error by name or by custom code)", () => {
+  it("reads the custom code confirmSignature reports, which carries no error name", () => {
+    const pot = new Error('tx 5x failed: {"InstructionError":[2,{"Custom":6005}]}');
+    expect(isRaiderError(pot, "HouseUndercapitalized", 6005)).toBe(true);
+    expect(isRaiderError(new Error('tx 5x failed: {"InstructionError":[0,{"Custom":6008}]}'), "NotYetExpired", 6008)).toBe(true);
+    expect(isRaiderError(new Error("Error Code: NotYetExpired. Error Number: 6008."), "NotYetExpired", 6008)).toBe(true);
+  });
+  it("leaves other codes and other failures alone", () => {
+    expect(isRaiderError(new Error('tx 5x failed: {"InstructionError":[0,{"Custom":6000}]}'), "NotYetExpired", 6008)).toBe(false);
+    expect(isRaiderError(new Error('tx 5x failed: {"InstructionError":[0,{"Custom":60080}]}'), "NotYetExpired", 6008)).toBe(false);
+    expect(isRaiderError(new Error("tx 5x not confirmed within 30s"), "HouseUndercapitalized", 6005)).toBe(false);
+    expect(isRaiderError(undefined, "HouseUndercapitalized", 6005)).toBe(false);
+  });
+  it("the codes match the IDL", () => {
+    const code = (n: string) => (raiderIdl.errors as Array<{ name: string; code: number }>).find((e) => e.name === n)?.code;
+    expect([code("StalePrice"), code("HouseUndercapitalized"), code("NotYetExpired")]).toEqual([6000, 6005, 6008]);
   });
 });
 
