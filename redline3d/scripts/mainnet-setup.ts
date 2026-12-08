@@ -1,5 +1,5 @@
-// PaperWheels mainnet setup: deploy the raider program, bind the three Pyth Lazer feeds,
-// open the USDC house pot and fund it. Dry run by default (reads only, prints the plan and
+// PaperWheels mainnet setup: deploy the raider program (or upgrade it when the live code isn't
+// raider.so), bind the three Pyth Lazer feeds, open the USDC house pot and fund it. Dry run by default (reads only, prints the plan and
 // what it costs); `--confirm` sends. Every step is skipped when it is already done, so a
 // re-run after a failure picks up where it stopped.
 //
@@ -10,7 +10,8 @@
 // AUTHORITY_KEYPAIR (default
 // ~/.config/solana/paperwheels-mainnet.json — the deployer, upgrade authority and pot
 // authority), HOUSE_FUND_USD (the pot's target: only the gap to it is sent, so a re-run never
-// funds twice; default: all USDC in the authority wallet).
+// funds twice; 0 sends nothing; default: all USDC in the authority wallet). The program keypair
+// is needed only for the first deploy; an upgrade signs with the upgrade authority alone.
 import { Buffer } from "node:buffer";
 import { readFileSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -45,12 +46,12 @@ const json = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === "bigint"
 const RPC = process.env.BASE_RPC || process.env.HELIUS_RPC_URL_5 || die("no RPC — run under `vault run --` (HELIUS_RPC_URL_5) or set BASE_RPC");
 const authPath = process.env.AUTHORITY_KEYPAIR || `${process.env.HOME}/.config/solana/paperwheels-mainnet.json`;
 if (!existsSync(authPath)) die(`authority keypair not found: ${authPath}`);
-if (!existsSync(PROGRAM_KEYPAIR)) die(`program keypair not found: ${PROGRAM_KEYPAIR}`);
 if (!existsSync(PROGRAM_SO)) die(`program binary not found: ${PROGRAM_SO} — run \`cargo build-sbf --features mainnet --sbf-out-dir ../../target/deploy-mainnet\` in onchain/raider/programs/raider`);
 
 const loadKp = (p: string) => Keypair.fromSecretKey(new Uint8Array(JSON.parse(readFileSync(p, "utf8"))));
 const authority = await loadKp(authPath);
-const programId = (await loadKp(PROGRAM_KEYPAIR)).publicKey;
+const hasProgramKeypair = existsSync(PROGRAM_KEYPAIR);
+const programId = hasProgramKeypair ? (await loadKp(PROGRAM_KEYPAIR)).publicKey : new PublicKey(EXPECTED_PROGRAM_ID);
 if (programId.toBase58() !== EXPECTED_PROGRAM_ID) die(`program keypair is ${programId.toBase58()}, client expects ${EXPECTED_PROGRAM_ID}`);
 const so = readFileSync(PROGRAM_SO);
 if (!so.includes(Buffer.from(programId.toBytes()))) die("raider.so was not built with --features mainnet (its declare_id isn't the mainnet program id)");
@@ -85,11 +86,21 @@ const lamports = Number(await conn.getBalance(authority.publicKey));
 const usdcBal = await conn.getTokenAccountBalance(authUsdc).then((r) => BigInt(r.value.amount)).catch(() => 0n);
 const programInfo = await conn.getAccountInfo(programId);
 const deployed = !!programInfo?.executable;
+if (!deployed && !hasProgramKeypair) die(`program keypair not found: ${PROGRAM_KEYPAIR} (the first deploy needs it)`);
 let upgradeAuthority: PublicKey | null = null;
+// ProgramData: u32 tag(3) · u64 slot · Option<Pubkey> (1 byte tag + 32) · the code, zero-padded
+// to the account's size. The live code is raider.so when its bytes match and the rest is zeros.
+const isLive = (pd: { data: Uint8Array } | null) => {
+  const code = pd ? Buffer.from(pd.data.subarray(45)) : Buffer.alloc(0);
+  return code.length >= so.length && code.subarray(0, so.length).equals(so) && code.subarray(so.length).every((b) => b === 0);
+};
+let pdLamports = 0;
+let needsUpgrade = false;
 if (deployed) {
   const pd = await conn.getAccountInfo(programData);
-  // ProgramData: u32 tag(3) · u64 slot · Option<Pubkey> (1 byte tag + 32)
   if (pd && pd.data[12] === 1) upgradeAuthority = new PublicKey(pd.data.subarray(13, 45));
+  pdLamports = Number(pd?.lamports ?? 0);
+  needsUpgrade = !isLive(pd);
 }
 const reg = deployed ? await fetchRegistry() : null;
 const pot = deployed ? await fetchPot() : null;
@@ -104,11 +115,15 @@ const fundBase = process.env.HOUSE_FUND_USD
 const rent = async (n: number) => Number(await conn.getMinimumBalanceForRentExemption(n));
 const deployRent = deployed ? 0 : (await rent(45 + so.length)) + (await rent(36));
 const deployPeak = deployed ? 0 : deployRent + (await rent(37 + so.length));
+// an upgrade writes raider.so to a buffer (refunded when it finishes) and, when raider.so is
+// bigger than the live ProgramData holds, extends it (that rent stays)
+const extendRent = needsUpgrade ? Math.max(0, (await rent(45 + so.length)) - pdLamports) : 0;
+const upgradePeak = needsUpgrade ? (await rent(37 + so.length)) + extendRent : 0;
 const TX_HEADROOM = 0.05 * LAMPORTS_PER_SOL; // deploy write txs + init/fund fees + the pot's ATA/PDA rent
-const solNeeded = deployPeak + TX_HEADROOM;
+const solNeeded = deployPeak + upgradePeak + TX_HEADROOM;
 
 console.log(`PaperWheels mainnet setup — ${CONFIRM ? "CONFIRM (sending)" : "dry run (nothing is sent)"}`);
-console.log(`  program      ${programId.toBase58()}  ${deployed ? "deployed" : "not deployed"}${upgradeAuthority ? ` · upgrade authority ${upgradeAuthority.toBase58()}` : ""}`);
+console.log(`  program      ${programId.toBase58()}  ${deployed ? (needsUpgrade ? "deployed, live code is not raider.so" : "deployed, live code is raider.so") : "not deployed"}${upgradeAuthority ? ` · upgrade authority ${upgradeAuthority.toBase58()}` : ""}`);
 console.log(`  authority    ${authority.publicKey.toBase58()}  ${sol(lamports)} SOL · $${(Number(usdcBal) / 1e6).toFixed(2)} USDC`);
 console.log(`  feed registry ${registry.toBase58()}  ${reg ? `exists, ${3 - feedsToSet.length}/3 feeds set` : "missing"}`);
 console.log(`  USDC pot     ${house.toBase58()}  ${pot ? `balance $${(Number(pot.balance) / 1e6).toFixed(2)} · locked $${(Number(pot.locked) / 1e6).toFixed(2)}` : "missing"}`);
@@ -118,6 +133,7 @@ if (reg && reg.authority !== authority.publicKey.toBase58()) die(`feed registry 
 
 const steps: string[] = [];
 if (!deployed) steps.push(`deploy raider.so (${(so.length / 1024).toFixed(0)} KB): ${sol(deployRent)} SOL stays as rent, ${sol(deployPeak)} SOL needed during the deploy`);
+if (needsUpgrade) steps.push(`upgrade to raider.so (${(so.length / 1024).toFixed(0)} KB): ${sol(upgradePeak)} SOL needed during the upgrade, ${sol(extendRent)} SOL of it stays as rent`);
 if (!reg) steps.push("init_feed_registry");
 for (const f of feedsToSet) steps.push(`set_feed ${f.name} → ${f.feed}`);
 if (!pot) steps.push("init_house (USDC pot + vault)");
@@ -150,6 +166,22 @@ if (!deployed) {
   const info = await conn.getAccountInfo(programId);
   if (!info?.executable) die("deploy reported success but the program isn't executable yet — re-run in a moment");
   console.log(`✓ deployed ${programId.toBase58()}`);
+}
+if (needsUpgrade) {
+  console.log("\n→ upgrading (solana program deploy)…");
+  const r = spawnSync("solana", [
+    "program", "deploy", PROGRAM_SO,
+    "--program-id", programId.toBase58(),
+    "--keypair", authPath,
+    "--upgrade-authority", authPath,
+    "--url", RPC,
+    "--with-compute-unit-price", "100000",
+    "--max-sign-attempts", "50",
+    "--use-rpc",
+  ], { stdio: "inherit" });
+  if (r.status !== 0) die("upgrade failed — re-run with --confirm to resume (an interrupted upgrade leaves a buffer: `solana program show --buffers` / `solana program close --buffers` returns its SOL)");
+  if (!isLive(await conn.getAccountInfo(programData))) die("upgrade reported success but the live code isn't raider.so yet — re-run in a moment");
+  console.log(`✓ upgraded ${programId.toBase58()} to raider.so`);
 }
 // Each step pays a priority fee and waits for its blockhash to run out (not a fixed 30 s) before
 // calling it failed. A step whose blockhash expired unconfirmed can never land, so only then is it
