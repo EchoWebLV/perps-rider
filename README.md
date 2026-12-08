@@ -9,11 +9,11 @@
 </p>
 
 <p align="center">
-  <a href="https://redline-web-production.up.railway.app/play/">Play on the web</a>
+  <a href="https://paperwheels.fun/play/">Play at paperwheels.fun</a> (Solana mainnet, USDC)
+  ·
+  <a href="https://redline-web-production.up.railway.app/play/">Devnet build</a>
   ·
   <a href="https://redline-web-production.up.railway.app/downloads/perps-rider.apk">Download the Seeker APK</a>
-  ·
-  Solana Devnet
 </p>
 
 PaperWheels turns a leveraged BTC, ETH, or SOL position into a driving game. Direction chooses LONG or SHORT, the tachometer controls leverage, live Pyth prices move the position, and the on-chain program decides liquidation, cap, timeout, and payout on a MagicBlock Ephemeral Rollup.
@@ -139,12 +139,13 @@ See [`redline3d/BUILD_APK.md`](redline3d/BUILD_APK.md) for toolchain setup and s
 
 ## Deployed programs
 
-Both project programs are deployed on Solana Devnet.
+paperwheels.fun plays USDC rounds through the Raider program on Solana mainnet. It was last upgraded on 2026-12-08 at slot 478993088, from this repository's mainnet build. Both programs are also deployed on Solana Devnet for testing.
 
 | Program | Address | Explorer |
 | --- | --- | --- |
-| Raider game and settlement | `FwUNcUaRbYGiWasHa6DA3xQaQJfZWCgH7UhDeBvoJcBv` | https://explorer.solana.com/address/FwUNcUaRbYGiWasHa6DA3xQaQJfZWCgH7UhDeBvoJcBv?cluster=devnet |
-| Crate Roll VRF consumer | `9MLzyBc2Nz4sqcnPnCsejMRGGnKMi9nepU3fSE1ZJUgG` | https://explorer.solana.com/address/9MLzyBc2Nz4sqcnPnCsejMRGGnKMi9nepU3fSE1ZJUgG?cluster=devnet |
+| Raider game and settlement (mainnet) | `Biep3y9gvqCdgWqfUSi1jAukHhM6bntBqhpGtP45iBEU` | https://explorer.solana.com/address/Biep3y9gvqCdgWqfUSi1jAukHhM6bntBqhpGtP45iBEU |
+| Raider game and settlement (devnet) | `FwUNcUaRbYGiWasHa6DA3xQaQJfZWCgH7UhDeBvoJcBv` | https://explorer.solana.com/address/FwUNcUaRbYGiWasHa6DA3xQaQJfZWCgH7UhDeBvoJcBv?cluster=devnet |
+| Crate Roll VRF consumer (devnet) | `9MLzyBc2Nz4sqcnPnCsejMRGGnKMi9nepU3fSE1ZJUgG` | https://explorer.solana.com/address/9MLzyBc2Nz4sqcnPnCsejMRGGnKMi9nepU3fSE1ZJUgG?cluster=devnet |
 
 MagicBlock dependencies used by the project:
 
@@ -163,4 +164,4 @@ The repository includes Devnet evidence for account delegation, authenticated pr
 
 ## Current scope
 
-This repository is a Solana Devnet hackathon build. Devnet tokens have no monetary value. The APK is a sideloadable debug build, not a Solana dApp Store release. The system should not be treated as audited or production-ready financial software.
+paperwheels.fun plays real USDC through the mainnet Raider program; the Devnet deployments are for testing, and Devnet tokens have no monetary value. The APK is a sideloadable debug build, not a Solana dApp Store release. The system should not be treated as audited or production-ready financial software.
