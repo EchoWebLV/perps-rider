@@ -1,66 +1,35 @@
 import { describe, it, expect } from "vitest";
-import anchor from "@anchor-lang/core";
-import { Connection, PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
-import { createMint, getOrCreateAssociatedTokenAccount, getAssociatedTokenAddressSync, mintTo, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { readFileSync } from "node:fs";
-import idl from "./idl/raider.json";
+import { Connection, PublicKey, SystemProgram, Keypair, LAMPORTS_PER_SOL, Transaction } from "@solana/web3.js";
 import { createDevKeypairPort } from "./dev-keypair-port";
-import { portToAnchorWallet } from "./anchor-wallet";
+import { portToTxWallet } from "./tx-wallet";
 import { createChainRound, deriveRaiderPdas, HIGHWAY_DURATION_SENTINEL, isHighwayRound, maxPayoutBase } from "./chain-round";
 import { CHAIN, deriveFeedRegistry } from "./config";
+import { raiderIxs } from "./raider-ixs";
+import { decodeHouseBalanceData } from "./raider-accounts";
+import { devnetConn, fundedPlayer, initFundedHouse, loadFunder, createTestMint, sendIxs } from "./devnet-harness";
 
 const RUN = process.env.RAIDER_DEVNET === "1";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function sendIxHttp(
-  conn: Connection,
-  builder: { transaction(): Promise<anchor.web3.Transaction> },
-  signer: Keypair,
-): Promise<string> {
-  const tx = await builder.transaction();
-  tx.feePayer = signer.publicKey;
-  tx.recentBlockhash = (await conn.getLatestBlockhash("confirmed")).blockhash;
-  tx.sign(signer);
-  const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true });
-  for (let i = 0; i < 60; i++) {
-    const status = (await conn.getSignatureStatuses([sig])).value[0];
-    if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
-      if (status.err) throw new Error(`tx ${sig} failed: ${JSON.stringify(status.err)}`);
-      return sig;
-    }
-    await sleep(1000);
-  }
-  throw new Error(`tx ${sig} not confirmed within 60s`);
+/** A dev-keypair chain client for `player` (the game's devnet wallet path). */
+function chainFor(player: Keypair, mint: PublicKey) {
+  const port = createDevKeypairPort({ secretKey: player.secretKey, store: { get: () => null, set: () => {} } });
+  return { port, chain: createChainRound({ wallet: portToTxWallet(port), mint }) };
 }
 
 describe.skipIf(!RUN)("chain-round devnet loop", () => {
   it("buy_in -> delegate -> open -> close -> undelegate -> withdraw, conserved + recomputable", async () => {
-    const RPC = process.env.BASE_RPC || "https://api.devnet.solana.com";
-    const conn = new Connection(RPC, { commitment: "confirmed" });
-    const wpath = process.env.ANCHOR_WALLET || `${process.env.HOME}/.config/solana/lazer-probe.json`;
-    const funder = Keypair.fromSecretKey(new Uint8Array(JSON.parse(readFileSync(wpath, "utf8"))));
-    const provider = new anchor.AnchorProvider(conn, new anchor.Wallet(funder), { commitment: "confirmed" });
-    const program = new anchor.Program(idl as anchor.Idl, provider);
+    const conn = devnetConn();
+    const funder = await loadFunder();
 
     // --- operator setup: fresh mint + house, funded ---
-    const mint = await createMint(conn, funder, funder.publicKey, null, 6);
-    const [house] = PublicKey.findProgramAddressSync([Buffer.from("house2"), mint.toBuffer()], program.programId);
-    const [vaultAuthority] = PublicKey.findProgramAddressSync([Buffer.from("vault"), mint.toBuffer()], program.programId);
-    const vaultToken = getAssociatedTokenAddressSync(mint, vaultAuthority, true);
-    await program.methods.initHouse().accounts({ authority: funder.publicKey, mint, house, vaultAuthority, vaultToken, tokenProgram: TOKEN_PROGRAM_ID, associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId }).rpc({ skipPreflight: true });
-    const funderAta = await getOrCreateAssociatedTokenAccount(conn, funder, mint, funder.publicKey);
-    await mintTo(conn, funder, mint, funderAta.address, funder.publicKey, 50_000_000);
-    await program.methods.fundHouse(new anchor.BN(50_000_000)).accounts({ funder: funder.publicKey, mint, house, funderToken: funderAta.address, vaultAuthority, vaultToken, tokenProgram: TOKEN_PROGRAM_ID }).rpc({ skipPreflight: true });
+    const mint = await createTestMint(conn, funder, 6);
+    await initFundedHouse(conn, funder, mint, 50_000_000);
 
     // --- player: dev-keypair wallet, funded with SOL + test USDC ---
-    const player = Keypair.generate();
-    await provider.sendAndConfirm(new anchor.web3.Transaction().add(SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: player.publicKey, lamports: 0.1 * LAMPORTS_PER_SOL })));
-    const playerAta = await getOrCreateAssociatedTokenAccount(conn, funder, mint, player.publicKey);
-    await mintTo(conn, funder, mint, playerAta.address, funder.publicKey, 5_000_000);
-
-    const port = createDevKeypairPort({ secretKey: player.secretKey, store: { get: () => null, set: () => {} } });
+    const player = await fundedPlayer(conn, funder, mint, 0.1 * LAMPORTS_PER_SOL, 5_000_000);
+    const { port, chain } = chainFor(player, mint);
     await port.connect();
-    const chain = createChainRound({ wallet: portToAnchorWallet(port), mint });
 
     // --- the loop ---
     await chain.buyIn(5_000_000);
@@ -88,32 +57,17 @@ describe.skipIf(!RUN)("chain-round devnet loop", () => {
   }, 180_000);
 
   it("opens 2000x, flips + levers, then the NATIVE CRANK settles it with zero client close/tick", async () => {
-    const RPC = process.env.BASE_RPC || "https://api.devnet.solana.com";
-    const conn = new Connection(RPC, { commitment: "confirmed" });
-    const wpath = process.env.ANCHOR_WALLET || `${process.env.HOME}/.config/solana/lazer-probe.json`;
-    const funder = Keypair.fromSecretKey(new Uint8Array(JSON.parse(readFileSync(wpath, "utf8"))));
-    const provider = new anchor.AnchorProvider(conn, new anchor.Wallet(funder), { commitment: "confirmed" });
-    const program = new anchor.Program(idl as anchor.Idl, provider);
+    const conn = devnetConn();
+    const funder = await loadFunder();
 
     // operator: fresh mint + house funded over the 2000x pre-lock (23.75 per round)
-    const mint = await createMint(conn, funder, funder.publicKey, null, 6);
-    const [house] = PublicKey.findProgramAddressSync([Buffer.from("house2"), mint.toBuffer()], program.programId);
-    const [vaultAuthority] = PublicKey.findProgramAddressSync([Buffer.from("vault"), mint.toBuffer()], program.programId);
-    const vaultToken = getAssociatedTokenAddressSync(mint, vaultAuthority, true);
-    await program.methods.initHouse().accounts({ authority: funder.publicKey, mint, house, vaultAuthority, vaultToken, tokenProgram: TOKEN_PROGRAM_ID, associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId }).rpc({ skipPreflight: true });
-    const funderAta = await getOrCreateAssociatedTokenAccount(conn, funder, mint, funder.publicKey);
-    await mintTo(conn, funder, mint, funderAta.address, funder.publicKey, 50_000_000);
-    await program.methods.fundHouse(new anchor.BN(50_000_000)).accounts({ funder: funder.publicKey, mint, house, funderToken: funderAta.address, vaultAuthority, vaultToken, tokenProgram: TOKEN_PROGRAM_ID }).rpc({ skipPreflight: true });
+    const mint = await createTestMint(conn, funder, 6);
+    await initFundedHouse(conn, funder, mint, 50_000_000);
 
     // player: dev-keypair wallet funded with SOL (also pays the crank escrow) + test USDC
-    const player = Keypair.generate();
-    await provider.sendAndConfirm(new anchor.web3.Transaction().add(SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: player.publicKey, lamports: 0.1 * LAMPORTS_PER_SOL })));
-    const playerAta = await getOrCreateAssociatedTokenAccount(conn, funder, mint, player.publicKey);
-    await mintTo(conn, funder, mint, playerAta.address, funder.publicKey, 5_000_000);
-
-    const port = createDevKeypairPort({ secretKey: player.secretKey, store: { get: () => null, set: () => {} } });
+    const player = await fundedPlayer(conn, funder, mint, 0.1 * LAMPORTS_PER_SOL, 5_000_000);
+    const { port, chain } = chainFor(player, mint);
     await port.connect();
-    const chain = createChainRound({ wallet: portToAnchorWallet(port), mint });
 
     await chain.buyIn(5_000_000);
     await chain.ensureRoundInited();
@@ -145,38 +99,28 @@ describe.skipIf(!RUN)("chain-round devnet loop", () => {
   }, 240_000);
 
   it("two wallets run concurrent sessions off one pot; conservation holds; a third is rejected", async () => {
-    const RPC = process.env.BASE_RPC || "https://api.devnet.solana.com";
-    const conn = new Connection(RPC, { commitment: "confirmed" });
-    const wpath = process.env.ANCHOR_WALLET || `${process.env.HOME}/.config/solana/lazer-probe.json`;
-    const funder = Keypair.fromSecretKey(new Uint8Array(JSON.parse(readFileSync(wpath, "utf8"))));
-    const provider = new anchor.AnchorProvider(conn, new anchor.Wallet(funder), { commitment: "confirmed" });
-    const program = new anchor.Program(idl as anchor.Idl, provider);
+    const conn = devnetConn();
+    const funder = await loadFunder();
 
     // operator: fresh mint + master pot funded to cover ~2 min slices, NOT 3.
     // STAKE 1_000_000 -> slice = maxPayoutBase = 23_750_000; fund 50_000_000 (covers 2, not 3).
     const STAKE = 1_000_000;
     const SLICE = maxPayoutBase(STAKE); // 23_750_000
-    const mint = await createMint(conn, funder, funder.publicKey, null, 6);
-    const [master] = PublicKey.findProgramAddressSync([Buffer.from("house2"), mint.toBuffer()], program.programId);
-    const [vaultAuthority] = PublicKey.findProgramAddressSync([Buffer.from("vault"), mint.toBuffer()], program.programId);
-    const vaultToken = getAssociatedTokenAddressSync(mint, vaultAuthority, true);
-    await program.methods.initHouse().accounts({ authority: funder.publicKey, mint, house: master, vaultAuthority, vaultToken, tokenProgram: TOKEN_PROGRAM_ID, associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId }).rpc({ skipPreflight: true });
-    const funderAta = await getOrCreateAssociatedTokenAccount(conn, funder, mint, funder.publicKey);
-    await mintTo(conn, funder, mint, funderAta.address, funder.publicKey, 50_000_000);
-    await program.methods.fundHouse(new anchor.BN(50_000_000)).accounts({ funder: funder.publicKey, mint, house: master, funderToken: funderAta.address, vaultAuthority, vaultToken, tokenProgram: TOKEN_PROGRAM_ID }).rpc({ skipPreflight: true });
-    // program is constructed from the untyped `Idl` (matches this file's other tests); the
-    // account namespace's index type can't be inferred from that, so cast this one read.
-    const houseBalanceAt = (pk: PublicKey) => (program.account as unknown as { houseBalance: { fetch(pk: PublicKey): Promise<{ balance: { toString(): string } }> } }).houseBalance.fetch(pk);
-    const masterStart = Number((await houseBalanceAt(master)).balance.toString());
+    const mint = await createTestMint(conn, funder, 6);
+    const { house: master } = await initFundedHouse(conn, funder, mint, 50_000_000);
+    const houseBalanceAt = async (pk: PublicKey) => {
+      const info = await conn.getAccountInfo(pk);
+      const decoded = info ? decodeHouseBalanceData(info.data) : null;
+      if (!decoded) throw new Error(`no HouseBalance at ${pk.toBase58()}`);
+      return decoded;
+    };
+    const masterStart = Number((await houseBalanceAt(master)).balance);
 
     const makePlayer = async () => {
-      const kp = Keypair.generate();
-      await provider.sendAndConfirm(new anchor.web3.Transaction().add(SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: kp.publicKey, lamports: 0.1 * LAMPORTS_PER_SOL })));
-      const ata = await getOrCreateAssociatedTokenAccount(conn, funder, mint, kp.publicKey);
-      await mintTo(conn, funder, mint, ata.address, funder.publicKey, 5_000_000);
-      const port = createDevKeypairPort({ secretKey: kp.secretKey, store: { get: () => null, set: () => {} } });
+      const kp = await fundedPlayer(conn, funder, mint, 0.1 * LAMPORTS_PER_SOL, 5_000_000);
+      const { port, chain } = chainFor(kp, mint);
       await port.connect();
-      return createChainRound({ wallet: portToAnchorWallet(port), mint });
+      return chain;
     };
 
     const a = await makePlayer();
@@ -211,7 +155,7 @@ describe.skipIf(!RUN)("chain-round devnet loop", () => {
     // conservation across the pot: master net change == -(sum of player net P&L)
     const aNet = Number(await a.readPlayerBalance(false)) - 5_000_000;
     const bNet = Number(await b.readPlayerBalance(false)) - 5_000_000;
-    const masterEnd = Number((await houseBalanceAt(master)).balance.toString());
+    const masterEnd = Number((await houseBalanceAt(master)).balance);
     expect(masterEnd - masterStart).toBe(-(aNet + bNet));
   }, 300_000);
 
@@ -220,28 +164,14 @@ describe.skipIf(!RUN)("chain-round devnet loop", () => {
   // delegated (it stays on L1). open() reads it in-rollup — if these pass, clone-on-read
   // works → Option A. (Run scripts/bootstrap-devnet.mjs once so the registry exists.)
   const mkEnv = async () => {
-    const RPC = process.env.BASE_RPC || "https://api.devnet.solana.com";
-    const conn = new Connection(RPC, { commitment: "confirmed" });
-    const wpath = process.env.ANCHOR_WALLET || `${process.env.HOME}/.config/solana/lazer-probe.json`;
-    const funder = Keypair.fromSecretKey(new Uint8Array(JSON.parse(readFileSync(wpath, "utf8"))));
-    const provider = new anchor.AnchorProvider(conn, new anchor.Wallet(funder), { commitment: "confirmed" });
-    const program = new anchor.Program(idl as anchor.Idl, provider);
-    const mint = await createMint(conn, funder, funder.publicKey, null, 6);
-    const [house] = PublicKey.findProgramAddressSync([Buffer.from("house2"), mint.toBuffer()], program.programId);
-    const [vaultAuthority] = PublicKey.findProgramAddressSync([Buffer.from("vault"), mint.toBuffer()], program.programId);
-    const vaultToken = getAssociatedTokenAddressSync(mint, vaultAuthority, true);
-    await sendIxHttp(conn, program.methods.initHouse().accounts({ authority: funder.publicKey, mint, house, vaultAuthority, vaultToken, tokenProgram: TOKEN_PROGRAM_ID, associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId }), funder);
-    const funderAta = await getOrCreateAssociatedTokenAccount(conn, funder, mint, funder.publicKey);
-    await mintTo(conn, funder, mint, funderAta.address, funder.publicKey, 50_000_000);
-    await sendIxHttp(conn, program.methods.fundHouse(new anchor.BN(50_000_000)).accounts({ funder: funder.publicKey, mint, house, funderToken: funderAta.address, vaultAuthority, vaultToken, tokenProgram: TOKEN_PROGRAM_ID }), funder);
-    const player = Keypair.generate();
-    await provider.sendAndConfirm(new anchor.web3.Transaction().add(SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: player.publicKey, lamports: 0.1 * LAMPORTS_PER_SOL })));
-    const playerAta = await getOrCreateAssociatedTokenAccount(conn, funder, mint, player.publicKey);
-    await mintTo(conn, funder, mint, playerAta.address, funder.publicKey, 5_000_000);
-    const port = createDevKeypairPort({ secretKey: player.secretKey, store: { get: () => null, set: () => {} } });
+    const conn = devnetConn();
+    const funder = await loadFunder();
+    const mint = await createTestMint(conn, funder, 6);
+    await initFundedHouse(conn, funder, mint, 50_000_000);
+    const player = await fundedPlayer(conn, funder, mint, 0.1 * LAMPORTS_PER_SOL, 5_000_000);
+    const { port, chain } = chainFor(player, mint);
     await port.connect();
-    const chain = createChainRound({ wallet: portToAnchorWallet(port), mint });
-    return { funder, conn, program, mint, player, chain };
+    return { funder, conn, mint, player, chain };
   };
 
   it("opens an open-ended Highway round that a refreshed client can recognize", async () => {
@@ -326,18 +256,15 @@ describe.skipIf(!RUN)("chain-round devnet loop", () => {
     // Build a direct ER open(asset=1 ETH) but pass the BTC feed — the registry requires
     // price_update == feeds[asset].feed, so this must be rejected (UntrustedFeed/2012).
     const erConn = new Connection(CHAIN.ER_RPC, { commitment: "confirmed" });
-    const erProvider = new anchor.AnchorProvider(erConn, new anchor.Wallet(player), { commitment: "confirmed" });
-    const erProgram = new anchor.Program(idl as anchor.Idl, erProvider);
     const pdas = deriveRaiderPdas(CHAIN.PROGRAM_ID, player.publicKey, mint);
     const registry = deriveFeedRegistry(CHAIN.PROGRAM_ID);
-    const tx = await erProgram.methods.open(1, 1, 100, new anchor.BN(1_000_000), new anchor.BN(60), 200_000, 0, 0, 0, 0).accountsPartial({
+    const ix = await raiderIxs(CHAIN.PROGRAM_ID).open({
       player: pdas.player, house: pdas.till, round: pdas.round, mint,
       priceUpdate: CHAIN.FEEDS.BTC, registry, playerAuthority: player.publicKey, // BTC feed on an ETH (asset 1) round
-    }).transaction();
-    tx.feePayer = player.publicKey;
-    tx.recentBlockhash = (await erConn.getLatestBlockhash("confirmed")).blockhash;
-    tx.sign(player);
-    const sig = await erConn.sendRawTransaction(tx.serialize(), { skipPreflight: true });
+    }, { asset: 1, dir: 1, lev: 100, stake: 1_000_000, dur: 60, liq: 200_000, grace: 0, sl: 0, tp: 0, refund: 0 });
+    const tx = new Transaction({ feePayer: player.publicKey, ...(await erConn.getLatestBlockhash("confirmed")) }).add(ix);
+    await tx.sign(player);
+    const sig = await erConn.sendRawTransaction(await tx.serialize(), { skipPreflight: true });
     let err: unknown = null;
     for (let i = 0; i < 30; i++) {
       const st = (await erConn.getSignatureStatuses([sig])).value[0];
@@ -353,18 +280,13 @@ describe.skipIf(!RUN)("chain-round devnet loop", () => {
   // --- SOL stakes via wSOL: the stake mint is wrapped SOL; the client wraps native SOL on
   // buy-in and unwraps (closes the ATA) on withdraw. Uses the bootstrapped wSOL house. ---
   it("runs a full 60-second production Track round, then opens and restores Highway", async () => {
-    const RPC = process.env.BASE_RPC || "https://api.devnet.solana.com";
-    const conn = new Connection(RPC, { commitment: "confirmed" });
-    const wpath = process.env.ANCHOR_WALLET || `${process.env.HOME}/.config/solana/lazer-probe.json`;
-    const funder = Keypair.fromSecretKey(new Uint8Array(JSON.parse(readFileSync(wpath, "utf8"))));
-    const provider = new anchor.AnchorProvider(conn, new anchor.Wallet(funder), { commitment: "confirmed" });
+    const conn = devnetConn();
+    const funder = await loadFunder();
 
     const mint = new PublicKey("So11111111111111111111111111111111111111112"); // wSOL house (bootstrapped)
-    const player = Keypair.generate();
-    await provider.sendAndConfirm(new anchor.web3.Transaction().add(SystemProgram.transfer({ fromPubkey: funder.publicKey, toPubkey: player.publicKey, lamports: 0.4 * LAMPORTS_PER_SOL })));
-    const port = createDevKeypairPort({ secretKey: player.secretKey, store: { get: () => null, set: () => {} } });
+    const player = await fundedPlayer(conn, funder, null, 0.4 * LAMPORTS_PER_SOL);
+    const { port, chain } = chainFor(player, mint);
     await port.connect();
-    const chain = createChainRound({ wallet: portToAnchorWallet(port), mint });
     let cleanupChain = chain;
 
     try {
@@ -397,7 +319,7 @@ describe.skipIf(!RUN)("chain-round devnet loop", () => {
       await sleep(5_000);
 
       // A fresh chain client (the page-reload boundary) must rediscover the same live Highway round.
-      const restored = createChainRound({ wallet: portToAnchorWallet(port), mint });
+      const restored = createChainRound({ wallet: portToTxWallet(port), mint });
       cleanupChain = restored;
       expect(await restored.delegationState()).toBe("reuse");
       const restoredRound = await restored.readRound(true);
@@ -416,12 +338,12 @@ describe.skipIf(!RUN)("chain-round devnet loop", () => {
       await cleanupChain.unwrapAll().catch(() => undefined);
 
       const refund = await conn.getBalance(player.publicKey);
-      if (refund > 5_000) {
-        await sendAndConfirmTransaction(conn, new Transaction().add(SystemProgram.transfer({
+      if (refund > 5_000n) {
+        await sendIxs(conn, [SystemProgram.transfer({
           fromPubkey: player.publicKey,
           toPubkey: funder.publicKey,
-          lamports: refund - 5_000, // fee leaves the throwaway system account at exactly zero
-        })), [player], { commitment: "confirmed" });
+          lamports: refund - 5_000n, // fee leaves the throwaway system account at exactly zero
+        })], [player]);
       }
     }
     expect(await cleanupChain.readPlayerBalance(false)).toBe(0n);

@@ -1,0 +1,88 @@
+{
+  "owner": "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB",
+  "ata": "59btS1MqkxUBx9sHGorTuLAHMbCzzJmjagXiEac3Mtb2",
+  "createAta": {
+    "programId": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+    "keys": [
+      {
+        "pubkey": "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB",
+        "isSigner": true,
+        "isWritable": true
+      },
+      {
+        "pubkey": "59btS1MqkxUBx9sHGorTuLAHMbCzzJmjagXiEac3Mtb2",
+        "isSigner": false,
+        "isWritable": true
+      },
+      {
+        "pubkey": "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB",
+        "isSigner": false,
+        "isWritable": false
+      },
+      {
+        "pubkey": "So11111111111111111111111111111111111111112",
+        "isSigner": false,
+        "isWritable": false
+      },
+      {
+        "pubkey": "11111111111111111111111111111111",
+        "isSigner": false,
+        "isWritable": false
+      },
+      {
+        "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "isSigner": false,
+        "isWritable": false
+      }
+    ],
+    "data": ""
+  },
+  "transfer": {
+    "programId": "11111111111111111111111111111111",
+    "keys": [
+      {
+        "pubkey": "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB",
+        "isSigner": true,
+        "isWritable": true
+      },
+      {
+        "pubkey": "59btS1MqkxUBx9sHGorTuLAHMbCzzJmjagXiEac3Mtb2",
+        "isSigner": false,
+        "isWritable": true
+      }
+    ],
+    "data": "0200000080f0fa0200000000"
+  },
+  "syncNative": {
+    "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    "keys": [
+      {
+        "pubkey": "59btS1MqkxUBx9sHGorTuLAHMbCzzJmjagXiEac3Mtb2",
+        "isSigner": false,
+        "isWritable": true
+      }
+    ],
+    "data": "11"
+  },
+  "close": {
+    "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    "keys": [
+      {
+        "pubkey": "59btS1MqkxUBx9sHGorTuLAHMbCzzJmjagXiEac3Mtb2",
+        "isSigner": false,
+        "isWritable": true
+      },
+      {
+        "pubkey": "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB",
+        "isSigner": false,
+        "isWritable": true
+      },
+      {
+        "pubkey": "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB",
+        "isSigner": true,
+        "isWritable": false
+      }
+    ],
+    "data": "09"
+  }
+}

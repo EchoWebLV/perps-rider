@@ -7,11 +7,13 @@ import {
   type BlockhashWithExpiryBlockHeight,
   type TransactionSignature,
 } from "@solana/web3.js";
-import type { AnchorWalletLike } from "./anchor-wallet";
+import { blockhash } from "@solana/kit";
+import type { TxWallet } from "./tx-wallet";
 import { CHAIN } from "./config";
 
 export interface SolPaymentIo {
   latestBlockhash(): Promise<BlockhashWithExpiryBlockHeight>;
+  /** resolves with the signed copy */
   sign(tx: Transaction): Promise<Transaction>;
   sendRaw(raw: Uint8Array): Promise<TransactionSignature>;
   confirm(strategy: BlockhashWithExpiryBlockHeight & { signature: TransactionSignature }): Promise<{ err: unknown }>;
@@ -29,7 +31,9 @@ export function buildSolTransfer(
   lamports: number,
   recentBlockhash: string,
 ): Transaction {
-  return new Transaction({ feePayer: from, recentBlockhash }).add(
+  const tx = new Transaction({ feePayer: from });
+  tx.recentBlockhash = blockhash(recentBlockhash);
+  return tx.add(
     SystemProgram.transfer({ fromPubkey: from, toPubkey: to, lamports }),
   );
 }
@@ -44,14 +48,14 @@ export async function payNativeSol(args: {
   const tx = buildSolTransfer(args.from, args.to, solToLamports(args.sol), latest.blockhash);
   const signed = await args.io.sign(tx);
   const signature = await args.io.sendRaw(
-    signed.serialize({ requireAllSignatures: false, verifySignatures: false }),
+    await signed.serialize({ requireAllSignatures: false, verifySignatures: false }),
   );
   const confirmation = await args.io.confirm({ signature, ...latest });
   if (confirmation.err) throw new Error("sol_payment_unconfirmed");
   return signature;
 }
 
-export function makeSolPaymentIo(wallet: AnchorWalletLike, rpc = CHAIN.BASE_RPC): SolPaymentIo {
+export function makeSolPaymentIo(wallet: TxWallet, rpc = CHAIN.BASE_RPC): SolPaymentIo {
   const connection = new Connection(rpc, "confirmed");
   return {
     latestBlockhash: () => connection.getLatestBlockhash("confirmed"),
@@ -62,7 +66,7 @@ export function makeSolPaymentIo(wallet: AnchorWalletLike, rpc = CHAIN.BASE_RPC)
 }
 
 export async function payDevnetSol(
-  wallet: AnchorWalletLike,
+  wallet: TxWallet,
   treasuryAddress: string,
   sol: number,
 ): Promise<TransactionSignature> {

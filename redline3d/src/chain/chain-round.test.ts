@@ -1,13 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import * as anchor from "@anchor-lang/core";
-import { Connection, PublicKey } from "@solana/web3.js";
+import { getProgramDerivedAddress, address } from "@solana/kit";
+import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
+import { PublicKey } from "@solana/web3.js";
 import { deriveRaiderPdas, rawToHuman, roundToSnap, actionResultFromSnap, maxPayoutBase, roundKey, HIGHWAY_DURATION_SENTINEL, isHighwayRound } from "./chain-round";
 import { classifyDelegateState, DelegateBusyError, seatReleaseAt, delegationSlotOf, IDLE_RELEASE_SECS, confirmSignature, createFeedCache, waitForOwners } from "./chain-round";
 import { houseAvailOf, playerBalanceOf, roundSnapOf, tokenAmountOf } from "./chain-round";
 import { isStalePrice } from "./chain-round";
-import idlJson from "./idl/raider.json";
-import { idlForProgram } from "./idl-for-program";
-import type { Raider } from "./idl/raider";
+import { getHouseBalanceEncoder, getPlayerBalanceEncoder, getRoundEncoder } from "./generated/raider";
 import { CHAIN } from "./config";
 
 describe("chain-round pure helpers", () => {
@@ -20,19 +19,20 @@ describe("chain-round pure helpers", () => {
     expect(isHighwayRound({ status: 1, deadlineTs: 123 })).toBe(false);
   });
 
-  it("derives master, till, and the per-player PDAs the program expects", () => {
+  it("derives master, till, and the per-player PDAs the program expects (checked against Kit)", async () => {
     const owner = new PublicKey("FP39ztVCx7FDPpou4mfPV6HyXoNVDRLEqZyvKkFgpCCM");
     const mint = new PublicKey("3TDF3grFqPJEdX4BhoCYzZuiRG6wrhKYE89wxoEg5kMX");
     const program = new PublicKey("FwUNcUaRbYGiWasHa6DA3xQaQJfZWCgH7UhDeBvoJcBv");
     const pdas = deriveRaiderPdas(program, owner, mint);
-    const [player] = PublicKey.findProgramAddressSync([Buffer.from("player"), owner.toBuffer(), mint.toBuffer()], program);
-    const [master] = PublicKey.findProgramAddressSync([Buffer.from("house2"), mint.toBuffer()], program);
-    const [till] = PublicKey.findProgramAddressSync([Buffer.from("house2"), mint.toBuffer(), owner.toBuffer()], program);
-    const [round] = PublicKey.findProgramAddressSync([Buffer.from("round"), owner.toBuffer()], program);
-    expect(pdas.player.equals(player)).toBe(true);
-    expect(pdas.master.equals(master)).toBe(true);
-    expect(pdas.till.equals(till)).toBe(true);
-    expect(pdas.round.equals(round)).toBe(true);
+    const kit = async (...seeds: (string | Uint8Array)[]) =>
+      (await getProgramDerivedAddress({ programAddress: program.toBase58(), seeds }))[0];
+    expect(pdas.player.toBase58()).toBe(await kit("player", owner.toBytes(), mint.toBytes()));
+    expect(pdas.master.toBase58()).toBe(await kit("house2", mint.toBytes()));
+    expect(pdas.till.toBase58()).toBe(await kit("house2", mint.toBytes(), owner.toBytes()));
+    expect(pdas.round.toBase58()).toBe(await kit("round", owner.toBytes()));
+    expect(pdas.vaultAuthority.toBase58()).toBe(await kit("vault", mint.toBytes()));
+    const [vaultToken] = await findAssociatedTokenPda({ owner: pdas.vaultAuthority.toBase58(), mint: mint.toBase58(), tokenProgram: TOKEN_PROGRAM_ADDRESS });
+    expect(pdas.vaultToken.toBase58()).toBe(vaultToken);
     expect(pdas.master.equals(pdas.till)).toBe(false); // master and till are distinct accounts
   });
 
@@ -47,12 +47,12 @@ describe("chain-round pure helpers", () => {
     expect(rawToHuman(5998901507911, -8)).toBeCloseTo(59989.02, 1); // sign-agnostic
   });
 
-  it("roundToSnap maps an anchor-decoded round to a typed snapshot (BN -> bigint, raw -> human)", () => {
+  it("roundToSnap maps a decoded round to a typed snapshot (raw -> human)", () => {
     const fake = {
-      status: 1, outcome: 0, payout: { toString: () => "0" }, banked: { toString: () => "-50000" },
-      stake: { toString: () => "10000000" }, feed: new PublicKey("ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu"),
-      dir: -1, lev: 2000, entryRaw: { toString: () => "5921756678227" }, entryExpo: 8,
-      exitRaw: { toString: () => "0" }, deadlineTs: 1751000000,
+      status: 1, outcome: 0, payout: 0n, banked: -50000n,
+      stake: 10_000_000n, feed: address("ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu"),
+      dir: -1, lev: 2000, entryRaw: 5921756678227n, entryExpo: 8,
+      exitRaw: 0n, deadlineTs: 1751000000n,
     };
     const s = roundToSnap(fake);
     expect(s.status).toBe(1);
@@ -63,6 +63,11 @@ describe("chain-round pure helpers", () => {
     expect(s.feed).toBe("ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu");
     expect(s.outcomeName).toBe("cashout");
     expect(s.entryHuman).toBeCloseTo(59217.57, 1);
+  });
+
+  it("roundToSnap keeps a zero stake (0n is not missing)", () => {
+    const s = roundToSnap({ status: 3, outcome: 0, payout: 0n, banked: 0n, stake: 0n, dir: 1, lev: 100, entryRaw: 0n, entryExpo: -8, exitRaw: 0n, deadlineTs: 0n });
+    expect(s.stake).toBe(0n);
   });
 
   it("roundKey identifies a round by owner + deadline_ts ONLY — a re-anchored entry MUST NOT change it", () => {
@@ -210,6 +215,18 @@ describe("confirmSignature (HTTP status poll after send)", () => {
     await expect(confirmSignature(conn as any, SIG, { gapMs: 50 })).rejects.toThrow(/6005/);
   });
 
+  it("prints bigint error fields as numbers, so isStalePrice still reads the custom code", async () => {
+    const conn = statusConn(1, { confirmationStatus: "confirmed", err: { InstructionError: [0n, { Custom: 6000n }] } });
+    const e = await confirmSignature(conn as any, SIG, { gapMs: 50 }).catch((x: unknown) => x);
+    expect(String((e as Error).message)).toContain('{"InstructionError":[0,{"Custom":6000}]}');
+    expect(isStalePrice(e)).toBe(true);
+  });
+
+  it("returns the landed slot as a number (web3.js 3 reports a bigint)", async () => {
+    const conn = statusConn(1, { confirmationStatus: "confirmed", err: null, slot: 123_456n } as never);
+    await expect(confirmSignature(conn as any, SIG, { gapMs: 50 })).resolves.toBe(123_456);
+  });
+
   it("slows to one look a second once the tx is 3 s old, and gives up at the timeout", async () => {
     const conn = statusConn(Infinity);
     const p = confirmSignature(conn as any, SIG, { gapMs: 50, timeoutMs: 10_000 });
@@ -280,44 +297,38 @@ describe("waitForOwners (PDAs landing on a new owner after delegate / undelegate
   });
 });
 
-describe("account decoders for pushes (names as anchor's Program coder knows them)", () => {
-  // the coder chain-round decodes with: Program.coder over the camelCased IDL
-  const program = new anchor.Program(idlForProgram(idlJson as Raider, CHAIN.PROGRAM_ID), new anchor.AnchorProvider(
-    new Connection("http://127.0.0.1:1"),
-    { publicKey: PublicKey.default, signTransaction: async (t: any) => t, signAllTransactions: async (t: any) => t },
-    {},
-  ));
-  const coder = program.coder.accounts;
-  const key = new PublicKey("FP39ztVCx7FDPpou4mfPV6HyXoNVDRLEqZyvKkFgpCCM");
+describe("account decoders for pushes", () => {
+  // bytes from the generated encoders (raider-accounts.test.ts pins the decoders to Anchor's)
+  const key = address("FP39ztVCx7FDPpou4mfPV6HyXoNVDRLEqZyvKkFgpCCM");
+  const house = (balance: bigint, locked: bigint) =>
+    new Uint8Array(getHouseBalanceEncoder().encode({ authority: key, mint: key, balance, locked, bump: 254 }));
+  const player = (balance: bigint) => new Uint8Array(getPlayerBalanceEncoder().encode({ owner: key, mint: key, balance, bump: 255 }));
 
-  it("houseAvailOf: a pot / till push decodes to its unlocked balance", async () => {
-    const data = await coder.encode("houseBalance", { authority: key, mint: key, balance: new anchor.BN(500), locked: new anchor.BN(120), bump: 254 });
-    expect(houseAvailOf(coder, data)).toBe(380n);
+  it("houseAvailOf: a pot / till push decodes to its unlocked balance", () => {
+    expect(houseAvailOf(house(500n, 120n))).toBe(380n);
   });
 
-  it("playerBalanceOf: a play balance push decodes to its balance", async () => {
-    const data = await coder.encode("playerBalance", { owner: key, mint: key, balance: new anchor.BN(1_234_567), bump: 255 });
-    expect(playerBalanceOf(coder, data)).toBe(1_234_567n);
+  it("playerBalanceOf: a play balance push decodes to its balance", () => {
+    expect(playerBalanceOf(player(1_234_567n))).toBe(1_234_567n);
   });
 
-  it("roundSnapOf: a round push decodes to the same snapshot readRound gives", async () => {
-    const r = {
-      owner: key, feed: CHAIN.FEEDS.BTC, dir: -1, lev: 250, stake: new anchor.BN(1_000_000),
-      entryRaw: new anchor.BN("8295894981601"), entryExpo: 8, entryTs: new anchor.BN(1791700000), banked: new anchor.BN(0),
-      maxPayout: new anchor.BN(24_375_000), deadlineTs: new anchor.BN(1791700060), liqFp: 0, graceSecs: 0, slFp: 0, tpFp: 0,
-      status: 2, bump: 253, exitRaw: new anchor.BN("8296000000000"), exitTs: new anchor.BN(1791700030), payout: new anchor.BN(900_000),
-      outcome: 0, liqBreachTs: new anchor.BN(0), refundFp: 0,
-    };
-    const snap = roundSnapOf(coder, await coder.encode("round", r));
+  it("roundSnapOf: a round push decodes to the same snapshot readRound gives", () => {
+    const data = new Uint8Array(getRoundEncoder().encode({
+      owner: key, feed: CHAIN.FEEDS.BTC.toBase58(), dir: -1, lev: 250, stake: 1_000_000n,
+      entryRaw: 8295894981601n, entryExpo: 8, entryTs: 1791700000n, banked: 0n,
+      maxPayout: 24_375_000n, deadlineTs: 1791700060n, liqFp: 0, graceSecs: 0, slFp: 0, tpFp: 0,
+      status: 2, bump: 253, exitRaw: 8296000000000n, exitTs: 1791700030n, payout: 900_000n,
+      outcome: 0, liqBreachTs: 0n, refundFp: 0,
+    }));
+    const snap = roundSnapOf(data);
     expect(snap).toMatchObject({ status: 2, outcomeName: "cashout", payout: 900_000n, dir: -1, lev: 250, deadlineTs: 1791700060, feed: CHAIN.FEEDS.BTC.toBase58() });
     expect(snap!.exitHuman).toBeCloseTo(82960, 0);
   });
 
-  it("a push that isn't that account (closed, wrong type) decodes to null", async () => {
-    const player = await coder.encode("playerBalance", { owner: key, mint: key, balance: new anchor.BN(1), bump: 255 });
-    expect(houseAvailOf(coder, player)).toBeNull();
-    expect(playerBalanceOf(coder, new Uint8Array(0))).toBeNull();
-    expect(roundSnapOf(coder, player)).toBeNull();
+  it("a push that isn't that account (closed, wrong type) decodes to null", () => {
+    expect(houseAvailOf(player(1n))).toBeNull();
+    expect(playerBalanceOf(new Uint8Array(0))).toBeNull();
+    expect(roundSnapOf(player(1n))).toBeNull();
   });
 });
 

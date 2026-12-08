@@ -1,9 +1,8 @@
-import { BorshAccountsCoder, type Idl } from "@anchor-lang/core";
 import { Connection, PublicKey } from "@solana/web3.js";
-import { Buffer } from "buffer";
 import type { PresenceHighway, PresencePlayer } from "../core/presence";
 import { CHAIN } from "./config";
-import idlJson from "./idl/raider.json";
+import { findPda } from "./pda";
+import { decodeRoundData } from "./raider-accounts";
 
 export interface HighwayRoundRecord {
   owner: string;
@@ -28,11 +27,7 @@ export function selectRemoteHighwayPlayers(
 
 export function deriveHighwayRoundPda(wallet: string): string | null {
   try {
-    const owner = new PublicKey(wallet);
-    return PublicKey.findProgramAddressSync(
-      [Buffer.from("round"), owner.toBuffer()],
-      CHAIN.PROGRAM_ID,
-    )[0].toBase58();
+    return findPda(["round", new PublicKey(wallet)], CHAIN.PROGRAM_ID).toBase58();
   } catch {
     return null;
   }
@@ -62,23 +57,19 @@ export async function verifyHighwayPresence(
 export function createHighwayRoundReader(
   connection = new Connection(CHAIN.ER_RPC, { commitment: "confirmed" }),
 ): HighwayRoundReader {
-  const coder = new BorshAccountsCoder(idlJson as unknown as Idl);
   return async (roundPda) => {
     let key: PublicKey;
     try { key = new PublicKey(roundPda); } catch { return null; }
     const account = await connection.getAccountInfo(key, "confirmed");
     if (!account || !account.owner.equals(CHAIN.PROGRAM_ID)) return null;
-    const decoded = coder.decode("Round", account.data) as Record<string, unknown> | null;
-    if (!decoded) return null;
-    const owner = decoded.owner as PublicKey | undefined;
-    const feed = decoded.feed as PublicKey | undefined;
-    const deadline = decoded.deadline_ts ?? decoded.deadlineTs;
-    if (!owner || !feed || deadline === undefined) return null;
+    // Anchor's coder threw on bytes that aren't a Round; the reader's caller treats a throw as "not verified"
+    const decoded = decodeRoundData(account.data);
+    if (!decoded) throw new Error(`Round ${roundPda}: account data is not a Round`);
     return {
-      owner: owner.toBase58(),
-      feed: feed.toBase58(),
+      owner: decoded.owner,
+      feed: decoded.feed,
       status: Number(decoded.status),
-      deadlineTs: Number(deadline),
+      deadlineTs: Number(decoded.deadlineTs),
       dir: Number(decoded.dir),
       lev: Number(decoded.lev),
     };

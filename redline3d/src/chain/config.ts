@@ -1,4 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
+import { findPda } from "./pda";
 import { ACTIVE_STAKE_CURRENCY } from "../core/stake-currency";
 import { CLUSTER } from "../core/cluster";
 import { wsUrlOf } from "../core/account-watch";
@@ -58,5 +59,5 @@ export const CHAIN = {
 
 /** The singleton on-chain feed registry PDA (`[b"feeds"]`) — read by `open` to bind a round to its asset feed. */
 export function deriveFeedRegistry(programId: PublicKey): PublicKey {
-  return PublicKey.findProgramAddressSync([Buffer.from("feeds")], programId)[0];
+  return findPda(["feeds"], programId);
 }

@@ -1,7 +1,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { CHAIN } from "./chain/config";
 import { createDevKeypairPort } from "./chain/dev-keypair-port";
-import { portToAnchorWallet } from "./chain/anchor-wallet";
+import { portToTxWallet } from "./chain/tx-wallet";
 import { createChainRound, type SettledRound } from "./chain/chain-round";
 import { createPriceSource } from "./core/price-source";
 import { connectErFeed } from "./core/er-feed";
@@ -54,7 +54,7 @@ async function init() {
   await port.connect();
   setText("addr", port.currentAddress() ?? "?");
   if (!CHAIN.STAKE_MINT) { setText("status", "STAKE_MINT not set in config.ts — run npm run chain:bootstrap first."); return; }
-  chain = createChainRound({ wallet: portToAnchorWallet(port), mint: new PublicKey(CHAIN.STAKE_MINT) });
+  chain = createChainRound({ wallet: portToTxWallet(port), mint: new PublicKey(CHAIN.STAKE_MINT) });
   await refreshBalance(false);
   setText("status", "Fund the wallet (npm run chain:fund <addr> <mint>), then Start session.");
 }

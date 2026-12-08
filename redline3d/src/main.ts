@@ -894,7 +894,7 @@ const crateBox = createCrateBox(hudRoot, {
   // without it (mainnet so far) they open for coins with client randomness
   buyWithSol: !CHAIN.CRATES_ON_CHAIN ? undefined : async (_crateKey, priceSol) => {
     if (identity?.mode !== "privy") throw new Error("sol_payment_requires_sign_in");
-    const wallet = session.anchorWallet();
+    const wallet = session.txWallet();
     if (!wallet) throw new Error("sol_payment_wallet_unavailable");
     const pushes = walletPushes;
     const signature = await payDevnetSol(wallet, CRATE_TREASURY, priceSol);
@@ -915,13 +915,13 @@ const crateBox = createCrateBox(hudRoot, {
   // session wallet as rounds. Guests fall through to client RNG (practice parity).
   vrfDraws: () => {
     if (!CHAIN.CRATES_ON_CHAIN || !identity || identity.mode !== "privy") return null;
-    const w = session.anchorWallet();
+    const w = session.txWallet();
     if (!w) return null;
     return createCrateRollDraws(makeCrateRollIo(w));
   },
   vrfRoll: () => {
     if (!CHAIN.CRATES_ON_CHAIN || !identity || identity.mode !== "privy") return null;
-    const w = session.anchorWallet();
+    const w = session.txWallet();
     if (!w) return null;
     return createCrateRoll(makeCrateRollIo(w));
   },

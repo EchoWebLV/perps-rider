@@ -14,7 +14,7 @@ import { createNativeWalletPort, isNativeShell } from "../platform/native-bridge
  * (react + @privy-io/react-auth) is dynamic-imported and mounted LAZILY on the first connect() —
  * keeping it out of the default bundle, and out of the path entirely when the dev keypair is picked.
  * game-session.init() awaits port.connect() before using the address, so the lazy mount lands
- * in time for portToAnchorWallet.
+ * in time for portToTxWallet.
  */
 export type WalletKind = "privy" | "dev";
 

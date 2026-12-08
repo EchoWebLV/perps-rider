@@ -1,17 +1,19 @@
-import * as anchor from "@anchor-lang/core";
-import { Connection, PublicKey, Transaction, ComputeBudgetProgram, SystemProgram } from "@solana/web3.js";
-import { getAssociatedTokenAddressSync, NATIVE_MINT, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { Connection, PublicKey, Transaction, ComputeBudgetProgram, type TransactionInstruction } from "@solana/web3.js";
+import { getBase58Decoder, type Instruction } from "@solana/kit";
 import { CHAIN, deriveFeedRegistry } from "./config";
-import { wsolAta, buildWrapIxs, buildUnwrapIxs } from "./wsol";
+import { wsolAta, buildWrapIxs, buildUnwrapIxs, WSOL_MINT } from "./wsol";
 import { watchAccounts } from "../core/account-watch";
 import { awaitFill, checkFill, hasPosition, isLive, isPending, PENDING_TIMEOUT_SLOTS, STATUS_PENDING_ACTION, STATUS_PENDING_OPEN, type FillWaitDeps } from "./fill-wait";
-import idlJson from "./idl/raider.json";
-import { idlForProgram } from "./idl-for-program";
-import type { Raider } from "./idl/raider";
-import type { AnchorWalletLike } from "./anchor-wallet";
+import { associatedTokenAddress, findPda } from "./pda";
+import { raiderIxs } from "./raider-ixs";
+import {
+  decodeHouseBalanceData, decodePlayerBalanceData, decodeRoundData, hasDiscriminator,
+  HOUSE_BALANCE_DISCRIMINATOR, PLAYER_BALANCE_DISCRIMINATOR, ROUND_DISCRIMINATOR, ROUND_SIZE, type Round,
+} from "./raider-accounts";
+import type { TxWallet } from "./tx-wallet";
 
-const { BN } = anchor;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const base58 = getBase58Decoder();
 
 /** Confirm gaps: an ER slot is 50 ms, an L1 slot ~400 ms. Past CONFIRM_FAST_MS a tx that hasn't
  *  landed is a slow one, so the poll drops to once a second until the timeout. */
@@ -33,13 +35,20 @@ export async function confirmSignature(
   for (;;) {
     const st = (await conn.getSignatureStatuses([sig])).value[0];
     if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) {
-      if (st.err) throw new Error(`tx ${sig} failed: ${JSON.stringify(st.err)}`);
-      return st.slot;
+      if (st.err) throw new Error(`tx ${sig} failed: ${JSON.stringify(st.err, jsonBigint)}`);
+      return Number(st.slot);
     }
     const age = Date.now() - start;
     if (age >= timeoutMs) throw new Error(`tx ${sig} not confirmed within ${Math.round(timeoutMs / 1000)}s`);
     await sleep(age < CONFIRM_FAST_MS ? opts.gapMs : 1000);
   }
+}
+
+/** JSON.stringify replacer: RPC values may be bigint (web3.js 3); an error's instruction index
+ *  and custom code print as plain numbers, as they did on web3.js 1 (isStalePrice reads them). */
+function jsonBigint(_key: string, v: unknown): unknown {
+  if (typeof v !== "bigint") return v;
+  return v <= BigInt(Number.MAX_SAFE_INTEGER) && v >= -BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v.toString();
 }
 
 /** The feed every settle path must pass (it must equal the feed `open` recorded on the round).
@@ -77,14 +86,14 @@ export interface RaiderPdas { player: PublicKey; master: PublicKey; till: Public
 /** Derive the raider PDAs + the vault ATA for an owner+mint (matches lib.rs seeds).
  *  `master` = singleton bankroll `[house, mint]`; `till` = per-session `[house, mint, owner]`. */
 export function deriveRaiderPdas(programId: PublicKey, owner: PublicKey, mint: PublicKey): RaiderPdas {
-  const [player] = PublicKey.findProgramAddressSync([Buffer.from("player"), owner.toBuffer(), mint.toBuffer()], programId);
+  const player = findPda(["player", owner, mint], programId);
   // "house2": seed v2 — the legacy [b"house", wSOL] master pot is stuck delegated on devnet
   // (pre-upgrade session, no ix can undelegate a house account), so v2 re-homes the bankroll.
-  const [master] = PublicKey.findProgramAddressSync([Buffer.from("house2"), mint.toBuffer()], programId);
-  const [till] = PublicKey.findProgramAddressSync([Buffer.from("house2"), mint.toBuffer(), owner.toBuffer()], programId);
-  const [round] = PublicKey.findProgramAddressSync([Buffer.from("round"), owner.toBuffer()], programId);
-  const [vaultAuthority] = PublicKey.findProgramAddressSync([Buffer.from("vault"), mint.toBuffer()], programId);
-  const vaultToken = getAssociatedTokenAddressSync(mint, vaultAuthority, true);
+  const master = findPda(["house2", mint], programId);
+  const till = findPda(["house2", mint, owner], programId);
+  const round = findPda(["round", owner], programId);
+  const vaultAuthority = findPda(["vault", mint], programId);
+  const vaultToken = associatedTokenAddress(mint, vaultAuthority);
   return { player, master, till, round, vaultAuthority, vaultToken };
 }
 
@@ -172,15 +181,18 @@ export function seatReleaseAt(r: { status: number; entryTs: number; exitTs: numb
 
 /** The delegation program's record for a delegated account (seeds `["delegation", account]`). */
 export function delegationRecordPda(account: PublicKey): PublicKey {
-  return PublicKey.findProgramAddressSync([Buffer.from("delegation"), account.toBuffer()], CHAIN.DELEGATION_PROGRAM)[0];
+  return findPda(["delegation", account], CHAIN.DELEGATION_PROGRAM);
 }
 
 /** DelegationRecord's `delegation_slot` (the L1 slot the delegation landed): an 8-byte
  *  discriminator, authority (32), owner (32), then the slot as a little-endian u64. */
 export function delegationSlotOf(data: Uint8Array): number | null {
   if (data.length < 80) return null;
-  return Number(Buffer.from(data.buffer, data.byteOffset, data.length).readBigUInt64LE(72));
+  return Number(u64At(data, 72));
 }
+
+const u64At = (data: Uint8Array, at: number): bigint =>
+  new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(at, true);
 
 /** Another wallet's hold on a seat for this mint. `delegated`: its session is live on the ER
  *  (freed by `release_idle`, then a sweep). Otherwise it already came home to L1 but its till
@@ -225,24 +237,20 @@ export type ActionResult =
   | { settled: false; banked: bigint; dir: number; lev: number; entryHuman: number }
   | ({ settled: true } & SettledRound);
 
-/** Map an anchor-decoded Round account into a typed, BN-free snapshot. */
-export function roundToSnap(r: {
-  status: number; outcome: number; payout: { toString(): string }; banked: { toString(): string };
-  stake?: { toString(): string }; feed?: { toBase58(): string };
-  dir: number; lev: number; entryRaw: { toString(): string }; entryExpo: number; entryTs?: number;
-  exitRaw: { toString(): string }; exitTs?: number | { toString(): string }; deadlineTs: number;
-}): RoundSnap {
+/** Map a decoded Round account (raider-accounts.ts: bigints and base58 addresses) into a snapshot. */
+export function roundToSnap(r: Pick<Round, "status" | "outcome" | "payout" | "banked" | "dir" | "lev" | "entryRaw" | "entryExpo" | "exitRaw" | "deadlineTs">
+  & Partial<Pick<Round, "stake" | "feed" | "entryTs" | "exitTs">>): RoundSnap {
   const entryExpo = Number(r.entryExpo);
-  const entryRaw = BigInt(r.entryRaw.toString());
-  const exitRaw = BigInt(r.exitRaw.toString());
+  const entryRaw = BigInt(r.entryRaw);
+  const exitRaw = BigInt(r.exitRaw);
   return {
     status: Number(r.status), outcome: Number(r.outcome), outcomeName: OUTCOME[Number(r.outcome)] ?? "?",
-    payout: BigInt(r.payout.toString()), banked: BigInt(r.banked.toString()),
-    stake: r.stake ? BigInt(r.stake.toString()) : undefined,
-    feed: r.feed?.toBase58(),
+    payout: BigInt(r.payout), banked: BigInt(r.banked),
+    stake: r.stake !== undefined ? BigInt(r.stake) : undefined,
+    feed: r.feed,
     dir: Number(r.dir), lev: Number(r.lev),
     entryRaw, entryExpo, entryHuman: rawToHuman(entryRaw, entryExpo), entryTs: Number(r.entryTs ?? 0),
-    exitRaw, exitHuman: rawToHuman(exitRaw, entryExpo), exitTs: Number(r.exitTs?.toString() ?? 0), deadlineTs: Number(r.deadlineTs),
+    exitRaw, exitHuman: rawToHuman(exitRaw, entryExpo), exitTs: Number(r.exitTs ?? 0), deadlineTs: Number(r.deadlineTs),
   };
 }
 
@@ -260,25 +268,18 @@ export function actionResultFromSnap(snap: RoundSnap, balance: bigint): ActionRe
 }
 
 // --- push decoders: the bytes an accountSubscribe push carries → the values the game shows.
-// Program.coder knows the accounts by their camelCased IDL names ("houseBalance", not
-// "HouseBalance": the PascalCase name throws "Account not found", which once kept the pot push silent).
-type AccountsCoder = { decode(name: string, data: Buffer): any };
-function tryDecode(coder: AccountsCoder, name: string, data: Uint8Array): any {
-  try { return coder.decode(name, Buffer.from(data.buffer, data.byteOffset, data.byteLength)); } catch { return null; }
-}
 /** A pot / till push → its unlocked balance; null when the bytes aren't a HouseBalance (closed, other type). */
-export function houseAvailOf(coder: AccountsCoder, data: Uint8Array): bigint | null {
-  const m = tryDecode(coder, "houseBalance", data);
-  return m ? BigInt(m.balance.toString()) - BigInt(m.locked.toString()) : null;
+export function houseAvailOf(data: Uint8Array): bigint | null {
+  const m = decodeHouseBalanceData(data);
+  return m ? m.balance - m.locked : null;
 }
 /** A play balance push → its balance; null when the bytes aren't a PlayerBalance. */
-export function playerBalanceOf(coder: AccountsCoder, data: Uint8Array): bigint | null {
-  const p = tryDecode(coder, "playerBalance", data);
-  return p ? BigInt(p.balance.toString()) : null;
+export function playerBalanceOf(data: Uint8Array): bigint | null {
+  return decodePlayerBalanceData(data)?.balance ?? null;
 }
 /** A round push → the same snapshot readRound gives; null when the bytes aren't a Round. */
-export function roundSnapOf(coder: AccountsCoder, data: Uint8Array): RoundSnap | null {
-  const r = tryDecode(coder, "round", data);
+export function roundSnapOf(data: Uint8Array): RoundSnap | null {
+  const r = decodeRoundData(data);
   return r ? roundToSnap(r) : null;
 }
 /** An SPL token account push → its amount (mint 32 · owner 32 · amount u64 @64). A closed
@@ -347,48 +348,65 @@ export interface ChainRound {
   unwrapAll(): Promise<void>;
 }
 
-export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicKey }): ChainRound {
+/** Read and decode one account. null when it doesn't exist or holds no data. Like Anchor's
+ *  fetchNullable there is no owner check (a delegated PDA is owned by the delegation program
+ *  on L1 and keeps its data), and bytes that aren't the expected account throw. */
+async function fetchDecoded<T>(conn: Connection, key: PublicKey, decode: (data: Uint8Array) => T | null, name: string): Promise<T | null> {
+  const info = await conn.getAccountInfo(key);
+  if (!info || info.data.length === 0) return null;
+  const value = decode(info.data);
+  if (value === null) throw new Error(`${name} ${key.toBase58()}: account data is not a ${name}`);
+  return value;
+}
+async function fetchRequired<T>(conn: Connection, key: PublicKey, decode: (data: Uint8Array) => T | null, name: string): Promise<T> {
+  const value = await fetchDecoded(conn, key, decode, name);
+  if (value === null) throw new Error(`Account does not exist or has no data ${key.toBase58()}`);
+  return value;
+}
+
+type IxInput = Instruction | TransactionInstruction | Promise<Instruction>;
+
+export function createChainRound(deps: { wallet: TxWallet; mint: PublicKey }): ChainRound {
   const { wallet, mint } = deps;
   const owner = wallet.publicKey;
   const baseConn = new Connection(CHAIN.BASE_RPC, { commitment: "confirmed" });
   const erConn = new Connection(CHAIN.ER_RPC, { commitment: "confirmed" });
-  const baseProvider = new anchor.AnchorProvider(baseConn, wallet as anchor.Wallet, { commitment: "confirmed" });
-  const erProvider = new anchor.AnchorProvider(new Connection(CHAIN.ER_RPC, { wsEndpoint: CHAIN.ER_WS, commitment: "confirmed" }), wallet as anchor.Wallet, { commitment: "confirmed" });
-  // the IDL carries the devnet id (address, owner_program, delegation buffers); the build's
-  // cluster picks the deployed program
-  const idl = idlForProgram(idlJson as Raider, CHAIN.PROGRAM_ID);
-  const program = new anchor.Program<Raider>(idl, baseProvider);
-  const programER = new anchor.Program<Raider>(idl, erProvider);
+  // the build's cluster picks the deployed program; every builder derives under it
+  const ixs = raiderIxs(CHAIN.PROGRAM_ID);
   const pdas = deriveRaiderPdas(CHAIN.PROGRAM_ID, owner, mint);
-  const ownerAta = getAssociatedTokenAddressSync(mint, owner);
+  const ownerAta = associatedTokenAddress(mint, owner);
   const registry = deriveFeedRegistry(CHAIN.PROGRAM_ID);
   const feedFor = (asset: AssetSym) => CHAIN.FEEDS[asset];
+  const readRoundOn = (conn: Connection) => fetchDecoded(conn, pdas.round, decodeRoundData, "Round");
+  const readPlayerOn = (conn: Connection) => fetchDecoded(conn, pdas.player, decodePlayerBalanceData, "PlayerBalance");
 
   // The feed every settle path must pass — it must equal the feed `open` recorded on
   // the round (the program enforces `price_update.key() == round.feed`). `open` sets it;
   // otherwise it is read from the live ER round once (BTC only if the round isn't readable yet).
   const feeds = createFeedCache(async () => {
-    const r = await programER.account.round.fetchNullable(pdas.round);
+    const r = await readRoundOn(erConn);
     return r ? new PublicKey(r.feed) : feedFor("BTC");
   });
   // A settle-path send that fails may have used a feed the round no longer has (a round
   // opened in another tab): forget it so the retry reads the round again.
-  async function sendWithFeed(build: (feed: PublicKey) => { transaction(): Promise<Transaction> }): Promise<number> {
+  async function sendWithFeed(build: (feed: PublicKey) => IxInput): Promise<number> {
     const feed = await feeds.get();
-    try { return await send(erConn, build(feed)); }
+    try { return await send(erConn, [build(feed)]); }
     catch (e) { feeds.clear(); throw e; }
   }
 
   // HTTP send + getSignatureStatuses poll — dodges the rpc-websockets v9
   // "Unknown action 'undefined'" bug on the ER/Helius signature stream (helpers.ts:37).
-  // The blockhash is fetched while the tx builds; the confirm poll runs at the chain's slot pace.
-  async function send(conn: Connection, builder: { transaction(): Promise<Transaction> }, cuLimit?: number): Promise<number> {
-    const [tx, { blockhash }] = await Promise.all([builder.transaction(), conn.getLatestBlockhash("confirmed")]);
-    if (cuLimit) tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }));
+  // The blockhash is fetched while the instructions build; the confirm poll runs at the chain's slot pace.
+  async function send(conn: Connection, instructions: IxInput[], cuLimit?: number): Promise<number> {
+    const [built, { blockhash }] = await Promise.all([Promise.all(instructions), conn.getLatestBlockhash("confirmed")]);
+    const tx = new Transaction();
+    if (cuLimit) tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: cuLimit }));
+    tx.add(...built);
     tx.feePayer = owner;
     tx.recentBlockhash = blockhash;
     const signed = await wallet.signTransaction(tx);
-    const sig = await conn.sendRawTransaction(signed.serialize(), { skipPreflight: true });
+    const sig = await conn.sendRawTransaction(await signed.serialize(), { skipPreflight: true });
     return confirmSignature(conn, sig, { gapMs: conn === erConn ? ER_CONFIRM_GAP_MS : L1_CONFIRM_GAP_MS });
   }
 
@@ -402,16 +420,15 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
   function tap<T>(set: Set<T>, cb: T): () => void {
     set.add(cb);
     if (!tapStop) {
-      const coder = programER.coder.accounts;
       tapStop = watchAccounts({
         url: CHAIN.ER_WS, accounts: { round: pdas.round.toBase58(), player: pdas.player.toBase58() }, commitment: "confirmed",
         onData: (key, data, _lamports, slot) => {
-          if (key === "round") { const snap = roundSnapOf(coder, data); if (snap) roundTaps.forEach((f) => f(snap, slot)); }
-          else { const b = playerBalanceOf(coder, data); if (b !== null) balanceTaps.forEach((f) => f(b, slot)); }
+          if (key === "round") { const snap = roundSnapOf(data); if (snap) roundTaps.forEach((f) => f(snap, slot)); }
+          else { const b = playerBalanceOf(data); if (b !== null) balanceTaps.forEach((f) => f(b, slot)); }
         },
         onReconnect: () => {
-          void programER.account.round.fetchNullable(pdas.round).then((r) => { if (r) { const snap = roundToSnap(r); roundTaps.forEach((f) => f(snap, 0)); } }).catch(() => {});
-          void programER.account.playerBalance.fetchNullable(pdas.player).then((p) => { if (p) { const b = BigInt(p.balance.toString()); balanceTaps.forEach((f) => f(b, 0)); } }).catch(() => {});
+          void readRoundOn(erConn).then((r) => { if (r) { const snap = roundToSnap(r); roundTaps.forEach((f) => f(snap, 0)); } }).catch(() => {});
+          void readPlayerOn(erConn).then((p) => { if (p) { const b = p.balance; balanceTaps.forEach((f) => f(b, 0)); } }).catch(() => {});
         },
       }).stop;
     }
@@ -423,11 +440,11 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
 
   async function readRoundAt(): Promise<{ snap: RoundSnap | null; slot: number }> {
     const { context, value } = await erConn.getAccountInfoAndContext(pdas.round);
-    return { snap: value ? roundSnapOf(programER.coder.accounts, value.data) : null, slot: context.slot };
+    return { snap: value ? roundSnapOf(value.data) : null, slot: Number(context.slot) };
   }
 
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const roundAccounts = (priceUpdate: PublicKey) => ({ player: pdas.player, house: pdas.till, round: pdas.round, mint, priceUpdate, caller: owner });
+  const actionAccounts = (priceUpdate: PublicKey) => ({ player: pdas.player, house: pdas.till, round: pdas.round, mint, priceUpdate, playerAuthority: owner });
 
   // A request the crank never filled: a `tick` past its window unwinds it without a price (a
   // tick can only fill inside the window, where the crank already would have). If the feed is
@@ -436,15 +453,15 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
     const { snap, slot } = await readRoundAt();
     if (!snap || !isPending(snap.status)) return;
     try {
-      await sendWithFeed((priceUpdate) => programER.methods.tick().accountsPartial(roundAccounts(priceUpdate)));
+      await sendWithFeed((priceUpdate) => ixs.tick(roundAccounts(priceUpdate)));
       return;
     } catch { /* stale feed: unwind by timeout below */ }
     for (let tries = 0; ; tries++) {
-      const now = tries === 0 ? slot : await erConn.getSlot("confirmed");
+      const now = tries === 0 ? slot : Number(await erConn.getSlot("confirmed"));
       const left = snap.exitTs + PENDING_TIMEOUT_SLOTS - now;
       if (left > 0) await sleep((left + 1) * ER_SLOT_MS);
       try {
-        await sendWithFeed((priceUpdate) => programER.methods.cancelPending().accountsPartial(roundAccounts(priceUpdate)));
+        await sendWithFeed((priceUpdate) => ixs.cancelPending(roundAccounts(priceUpdate)));
         return;
       } catch (e) {
         if (tries > 0 || !/\bNotYetExpired\b/.test(String((e as Error).message))) throw e;
@@ -453,7 +470,7 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
   }
 
   const fillDeps: FillWaitDeps = { listen: (cb) => tap(roundTaps, cb), read: readRoundAt, rescue };
-  const balanceNow = async () => BigInt((await programER.account.playerBalance.fetch(pdas.player)).balance.toString());
+  const balanceNow = async () => (await fetchRequired(erConn, pdas.player, decodePlayerBalanceData, "PlayerBalance")).balance;
 
   const pollOwner = (target: PublicKey, label: string, opts: { gapMs: number; timeoutMs: number }, of: RaiderPdas = pdas) =>
     waitForOwners(baseConn, [of.player, of.till, of.round], target, label, opts);
@@ -462,13 +479,18 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
   // when its trio for this mint is delegated on L1 right now. 4 L1 reads per session (player,
   // till, round, the round's delegation record); a getMultipleAccounts call takes 100.
   async function liveSeats(now: number): Promise<SeatHolder[]> {
-    const rounds = await programER.account.round.all([{ dataSize: programER.account.round.size }]);
-    const others = rounds.map((r) => r.account).filter((a) => !a.owner.equals(owner));
+    // the filters Anchor's account.round.all() sent: the discriminator, then the size
+    const listed = await erConn.getProgramAccounts(CHAIN.PROGRAM_ID, {
+      filters: [{ memcmp: { offset: 0, bytes: base58.decode(ROUND_DISCRIMINATOR) } }, { dataSize: ROUND_SIZE }],
+    });
+    const self = owner.toBase58();
+    const others = listed.map(({ account }) => decodeRoundData(account.data))
+      .filter((a): a is Round => a !== null && a.owner !== self);
     const chunks: (typeof others)[] = [];
     for (let i = 0; i < others.length; i += 25) chunks.push(others.slice(i, i + 25));
     const found = await Promise.all(chunks.map(async (chunk) => {
       const keys = chunk.flatMap((a) => {
-        const p = deriveRaiderPdas(CHAIN.PROGRAM_ID, a.owner, mint);
+        const p = deriveRaiderPdas(CHAIN.PROGRAM_ID, new PublicKey(a.owner), mint);
         return [p.player, p.till, p.round, delegationRecordPda(p.round)];
       });
       const infos = await baseConn.getMultipleAccountsInfo(keys);
@@ -476,9 +498,10 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
         const [pi, ti, ri, rec] = infos.slice(j * 4, j * 4 + 4);
         if (classifyDelegateState({ player: pi?.owner ?? null, till: ti?.owner ?? null, round: ri?.owner ?? null }) !== "reuse") return null;
         const slot = rec ? delegationSlotOf(rec.data) : null;
-        const start = slot === null ? now : (await baseConn.getBlockTime(slot).catch(() => null)) ?? now;
+        const blockTime = slot === null ? null : await baseConn.getBlockTime(slot).catch(() => null);
+        const start = blockTime === null ? now : Number(blockTime);
         const r = { status: Number(a.status), entryTs: Number(a.entryTs), exitTs: Number(a.exitTs), deadlineTs: Number(a.deadlineTs) };
-        return { owner: a.owner, delegated: true, releaseAt: seatReleaseAt(r, start, now) };
+        return { owner: new PublicKey(a.owner), delegated: true, releaseAt: seatReleaseAt(r, start, now) };
       }));
     }));
     return found.flat().filter((h): h is SeatHolder => h !== null);
@@ -489,27 +512,25 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
   // come from L1: one getProgramAccounts for this mint's 89-byte accounts returns both the
   // undelegated tills (HouseBalance) and every player's PlayerBalance, which names its owner.
   async function strandedSeats(now: number): Promise<SeatHolder[]> {
-    const disc = (name: string) => Buffer.from(idl.accounts.find((a) => a.name === name)!.discriminator);
-    const HOUSE = disc("HouseBalance"), PLAYER = disc("PlayerBalance");
     const accts = await baseConn.getProgramAccounts(CHAIN.PROGRAM_ID, {
       filters: [{ dataSize: 89 }, { memcmp: { offset: 40, bytes: mint.toBase58() } }],
     });
     // HouseBalance: disc 8 · authority 32 · mint 32 · balance u64 @72 · locked u64 @80 · bump
     const full = new Set(accts
-      .filter(({ pubkey, account: { data } }) => data.subarray(0, 8).equals(HOUSE) && !pubkey.equals(pdas.master)
-        && data.readBigUInt64LE(72) > 0n && data.readBigUInt64LE(80) === 0n)
+      .filter(({ pubkey, account: { data } }) => hasDiscriminator(data, HOUSE_BALANCE_DISCRIMINATOR) && !pubkey.equals(pdas.master)
+        && u64At(data, 72) > 0n && u64At(data, 80) === 0n)
       .map(({ pubkey }) => pubkey.toBase58()));
     const out: SeatHolder[] = [];
     for (const { account: { data } } of accts) {
       if (!full.size) break;
-      if (!data.subarray(0, 8).equals(PLAYER)) continue;
+      if (!hasDiscriminator(data, PLAYER_BALANCE_DISCRIMINATOR)) continue;
       // PlayerBalance: disc 8 · owner 32 · mint 32 · balance · bump
       const who = new PublicKey(data.subarray(8, 40));
       const till = deriveRaiderPdas(CHAIN.PROGRAM_ID, who, mint).till;
       if (!full.delete(till.toBase58()) || who.equals(owner)) continue; // our own leftover is swept by our own GO
       // stranded, or sliced a moment ago and about to be delegated: its last L1 tx tells which
       const [last] = await baseConn.getSignaturesForAddress(till, { limit: 1 });
-      out.push({ owner: who, delegated: false, releaseAt: (last?.blockTime ?? now) + IDLE_RELEASE_SECS });
+      out.push({ owner: who, delegated: false, releaseAt: (last?.blockTime != null ? Number(last.blockTime) : now) + IDLE_RELEASE_SECS });
     }
     return out;
   }
@@ -534,9 +555,9 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
   }
 
   async function houseAvailable() {
-    const m = await program.account.houseBalance.fetchNullable(pdas.master);
+    const m = await fetchDecoded(baseConn, pdas.master, decodeHouseBalanceData, "HouseBalance");
     if (!m) return 0n;
-    return BigInt(m.balance.toString()) - BigInt(m.locked.toString());
+    return m.balance - m.locked;
   }
 
   return {
@@ -550,13 +571,13 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
       const emit = (avail: bigint | null) => { if (avail !== null) cb(avail); }; // null: not a pot (closed / uninitialized)
       return watchAccounts({
         url: CHAIN.BASE_WS, accounts: { pot: pdas.master.toBase58() }, commitment: "confirmed",
-        onData: (_key, data) => emit(houseAvailOf(program.coder.accounts, data)),
+        onData: (_key, data) => emit(houseAvailOf(data)),
         onReconnect: () => { void houseAvailable().then(emit).catch(() => {}); },
       }).stop;
     },
 
     onWalletChange(cb) {
-      const wsol = mint.equals(NATIVE_MINT);
+      const wsol = mint.equals(WSOL_MINT);
       return watchAccounts({
         url: CHAIN.BASE_WS, accounts: { wallet: (wsol ? owner : ownerAta).toBase58() }, commitment: "confirmed",
         onData: (_key, data, lamports) => {
@@ -586,45 +607,37 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
     async freeSeat(holder) {
       const p = deriveRaiderPdas(CHAIN.PROGRAM_ID, holder.owner, mint);
       if (holder.delegated) {
-        await send(erConn, programER.methods.releaseIdle().accountsPartial({
-          payer: owner, player: p.player, house: p.till, round: p.round, mint,
-        }));
+        await send(erConn, [ixs.releaseIdle({ payer: owner, player: p.player, house: p.till, round: p.round, mint })]);
         await pollOwner(CHAIN.PROGRAM_ID, "release", { gapMs: 500, timeoutMs: 80_000 }, p);
       }
-      await send(baseConn, program.methods.sweepTill().accountsPartial({
-        payer: owner, mint, owner: holder.owner, master: pdas.master, till: p.till,
-      }));
+      await send(baseConn, [ixs.sweepTill({ payer: owner, mint, owner: holder.owner, master: pdas.master, till: p.till })]);
     },
 
     async tillAvailable(onEr = false) {
-      const prog = onEr ? programER : program;
-      const t = await prog.account.houseBalance.fetchNullable(pdas.till);
+      const t = await fetchDecoded(onEr ? erConn : baseConn, pdas.till, decodeHouseBalanceData, "HouseBalance");
       if (!t) return 0n;
-      return BigInt(t.balance.toString()) - BigInt(t.locked.toString());
+      return t.balance - t.locked;
     },
 
     async readPlayerBalance(onEr = false) {
-      const prog = onEr ? programER : program;
-      const acct = await prog.account.playerBalance.fetchNullable(pdas.player);
-      return acct ? BigInt(acct.balance.toString()) : 0n;
+      const acct = await readPlayerOn(onEr ? erConn : baseConn);
+      return acct ? acct.balance : 0n;
     },
     async readRoundStatus(onEr = false) {
-      const prog = onEr ? programER : program;
-      const acct = await prog.account.round.fetchNullable(pdas.round);
+      const acct = await readRoundOn(onEr ? erConn : baseConn);
       return acct ? Number(acct.status) : 0;
     },
 
     async buyIn(amount) {
-      await send(baseConn, program.methods.buyIn(new BN(amount)).accountsPartial({
+      await send(baseConn, [ixs.buyIn({
         owner, mint, player: pdas.player, ownerToken: ownerAta, vaultAuthority: pdas.vaultAuthority, vaultToken: pdas.vaultToken,
-        tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId,
-      }));
+      }, amount)]);
     },
 
     async ensureRoundInited() {
-      const existing = await program.account.round.fetchNullable(pdas.round);
+      const existing = await readRoundOn(baseConn);
       if (existing) return;
-      await send(baseConn, program.methods.initRound().accountsPartial({ owner, round: pdas.round, systemProgram: SystemProgram.programId }));
+      await send(baseConn, [ixs.initRound({ owner, round: pdas.round })]);
     },
 
     delegationState,
@@ -636,9 +649,9 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
         throw new DelegateBusyError("You're still in a race — finish it, then try again.");
       }
       try {
-        await send(baseConn, program.methods.delegateSession().accountsPartial({
+        await send(baseConn, [ixs.delegateSession({
           payer: owner, mint, player: pdas.player, house: pdas.till, round: pdas.round,
-        }).remainingAccounts([{ pubkey: CHAIN.VALIDATOR, isSigner: false, isWritable: false }]), 400_000);
+        }, CHAIN.VALIDATOR)], 400_000);
       } catch (e) {
         if (String((e as Error).message).includes("ExternalAccountDataModified")) {
           throw new DelegateBusyError("Still getting you on track — try again in a moment.");
@@ -652,14 +665,12 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
       // Pre-check the pot so the common "bankroll fully in play" case fails fast with a
       // typed error instead of a raw tx failure (a race where the last slice is taken
       // between this read and the send is caught below as a fallback).
-      const master = await program.account.houseBalance.fetchNullable(pdas.master);
-      if (!master || BigInt(master.balance.toString()) < BigInt(slice)) {
+      const master = await fetchDecoded(baseConn, pdas.master, decodeHouseBalanceData, "HouseBalance");
+      if (!master || master.balance < BigInt(slice)) {
         throw new BankrollFullError("Tables are full right now — try again in a moment.");
       }
       try {
-        await send(baseConn, program.methods.sliceFromPot(new BN(slice)).accountsPartial({
-          owner, mint, master: pdas.master, till: pdas.till, systemProgram: SystemProgram.programId,
-        }));
+        await send(baseConn, [ixs.sliceFromPot({ owner, mint, master: pdas.master, till: pdas.till }, slice)]);
       } catch (e) {
         if (String((e as Error).message).includes("HouseUndercapitalized")) {
           throw new BankrollFullError("Tables are full right now — try again in a moment.");
@@ -669,9 +680,7 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
     },
 
     async sweepTill() {
-      await send(baseConn, program.methods.sweepTill().accountsPartial({
-        payer: owner, mint, owner, master: pdas.master, till: pdas.till,
-      }));
+      await send(baseConn, [ixs.sweepTill({ payer: owner, mint, owner, master: pdas.master, till: pdas.till })]);
     },
 
     // open records the request (status 3) and schedules the round's crank, which fills the
@@ -679,9 +688,11 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
     async open(asset, dir, lev, stake, durationSecs, liqFp, graceSecs = 0, slFp = 0, tpFp = 0, refundFp = 0) {
       const feed = feedFor(asset);
       const { snap, slot } = await awaitFill(fillDeps, async () => {
-        const at = await send(erConn, programER.methods.open(CHAIN.ASSET_ID[asset], dir, lev, new BN(stake), new BN(durationSecs), liqFp, graceSecs, slFp, tpFp, refundFp).accountsPartial({
+        const at = await send(erConn, [ixs.open({
           player: pdas.player, house: pdas.till, round: pdas.round, mint, priceUpdate: feed, registry, playerAuthority: owner,
-        }));
+        }, {
+          asset: CHAIN.ASSET_ID[asset], dir, lev, stake, dur: durationSecs, liq: liqFp, grace: graceSecs, sl: slFp, tp: tpFp, refund: refundFp,
+        })]);
         feeds.set(feed);
         return at;
       }, { pending: STATUS_PENDING_OPEN });
@@ -690,37 +701,30 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
     },
 
     async close() {
-      const { snap } = await awaitFill(fillDeps, () => sendWithFeed((priceUpdate) => programER.methods.close().accountsPartial({
-        player: pdas.player, house: pdas.till, round: pdas.round, mint, priceUpdate, playerAuthority: owner,
-      })), { pending: STATUS_PENDING_ACTION });
+      const { snap } = await awaitFill(fillDeps, () => sendWithFeed((priceUpdate) => ixs.close(actionAccounts(priceUpdate))), { pending: STATUS_PENDING_ACTION });
       checkFill("close", snap);
       return settledOf(snap, await balanceNow());
     },
 
     async forceClose() {
-      await sendWithFeed((priceUpdate) => programER.methods.forceClose().accountsPartial(roundAccounts(priceUpdate)));
-      const [r, balance] = await Promise.all([programER.account.round.fetch(pdas.round), balanceNow()]);
+      await sendWithFeed((priceUpdate) => ixs.forceClose(roundAccounts(priceUpdate)));
+      const [r, balance] = await Promise.all([fetchRequired(erConn, pdas.round, decodeRoundData, "Round"), balanceNow()]);
       return settledOf(roundToSnap(r), balance);
     },
 
     async readRound(onEr = false) {
-      const prog = onEr ? programER : program;
-      const acct = await prog.account.round.fetchNullable(pdas.round);
+      const acct = await readRoundOn(onEr ? erConn : baseConn);
       return acct ? roundToSnap(acct) : null;
     },
 
     async flip(newDir) {
-      const { snap } = await awaitFill(fillDeps, () => sendWithFeed((priceUpdate) => programER.methods.flip(newDir).accountsPartial({
-        player: pdas.player, house: pdas.till, round: pdas.round, mint, priceUpdate, playerAuthority: owner,
-      })), { pending: STATUS_PENDING_ACTION });
+      const { snap } = await awaitFill(fillDeps, () => sendWithFeed((priceUpdate) => ixs.flip(actionAccounts(priceUpdate), newDir)), { pending: STATUS_PENDING_ACTION });
       checkFill("flip", snap, newDir);
       return actionResultFromSnap(snap, snap.status === 2 ? await balanceNow() : 0n);
     },
 
     async lever(newLev) {
-      const { snap } = await awaitFill(fillDeps, () => sendWithFeed((priceUpdate) => programER.methods.lever(newLev).accountsPartial({
-        player: pdas.player, house: pdas.till, round: pdas.round, mint, priceUpdate, playerAuthority: owner,
-      })), { pending: STATUS_PENDING_ACTION });
+      const { snap } = await awaitFill(fillDeps, () => sendWithFeed((priceUpdate) => ixs.lever(actionAccounts(priceUpdate), newLev)), { pending: STATUS_PENDING_ACTION });
       checkFill("lever", snap, newLev);
       return actionResultFromSnap(snap, snap.status === 2 ? await balanceNow() : 0n);
     },
@@ -732,16 +736,14 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
     },
 
     async commitAndUndelegate() {
-      await send(erConn, programER.methods.commitAndUndelegate().accountsPartial({
-        payer: owner, player: pdas.player, house: pdas.till, round: pdas.round, mint,
-      }));
+      await send(erConn, [ixs.commitAndUndelegate({ payer: owner, player: pdas.player, house: pdas.till, round: pdas.round, mint })]);
       await pollOwner(CHAIN.PROGRAM_ID, "undelegate", { gapMs: 500, timeoutMs: 80_000 });
     },
 
     async withdraw(amount) {
-      await send(baseConn, program.methods.withdraw(new BN(amount)).accountsPartial({
-        owner, mint, player: pdas.player, vaultAuthority: pdas.vaultAuthority, vaultToken: pdas.vaultToken, ownerToken: ownerAta, tokenProgram: TOKEN_PROGRAM_ID,
-      }));
+      await send(baseConn, [ixs.withdraw({
+        owner, mint, player: pdas.player, vaultAuthority: pdas.vaultAuthority, vaultToken: pdas.vaultToken, ownerToken: ownerAta,
+      }, amount)]);
     },
 
     // --- wSOL: the stake mint is wrapped SOL, so the client wraps native SOL into the
@@ -750,16 +752,14 @@ export function createChainRound(deps: { wallet: AnchorWalletLike; mint: PublicK
     async wrapForBuyIn(lamports) {
       const ata = wsolAta(owner);
       const info = await baseConn.getAccountInfo(ata);
-      const ixs = buildWrapIxs({ owner, lamports: BigInt(lamports), ataExists: !!info });
-      await send(baseConn, { async transaction() { return new Transaction().add(...ixs); } });
+      await send(baseConn, buildWrapIxs({ owner, lamports: BigInt(lamports), ataExists: !!info }));
     },
 
     async unwrapAll() {
       const ata = wsolAta(owner);
       const info = await baseConn.getAccountInfo(ata);
       if (!info) return; // nothing wrapped
-      const ixs = buildUnwrapIxs({ owner });
-      await send(baseConn, { async transaction() { return new Transaction().add(...ixs); } });
+      await send(baseConn, buildUnwrapIxs({ owner }));
     },
   };
 }

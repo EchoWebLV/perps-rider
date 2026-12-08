@@ -1,13 +1,14 @@
 // crate-roll.ts — client for the crate_roll VRF consumer program: send request_roll with the
 // session wallet, then poll the RollSlot PDA until MagicBlock's oracle fulfills OUR nonce.
 // Pure orchestration is factored behind CrateRollIo so the poll/nonce/timeout logic is unit-testable;
-// makeCrateRollIo binds the real anchor program (mirrors chain-round.ts's provider pattern).
-import * as anchor from "@anchor-lang/core";
-import { Connection, PublicKey } from "@solana/web3.js";
+// makeCrateRollIo binds the real program through the generated Kit client (raider-ixs.ts).
+import { Connection, Transaction } from "@solana/web3.js";
 import { CHAIN } from "./config";
-import type { AnchorWalletLike } from "./anchor-wallet";
+import type { TxWallet } from "./tx-wallet";
 import { bytesToDraws } from "../core/vrf-draws";
-import idl from "./idl/crate-roll.json";
+import { findPda } from "./pda";
+import { crateRollIxs } from "./raider-ixs";
+import { decodeRollSlotData } from "./raider-accounts";
 
 export interface RollSlotState { nonce: number; fulfilled: boolean; randomness: Uint8Array; }
 export interface CrateRollIo {
@@ -56,19 +57,27 @@ export function createCrateRoll(io: CrateRollIo, opts: { timeoutMs?: number; pol
   };
 }
 
-/** Real io against devnet via the session's anchor wallet. */
-export function makeCrateRollIo(wallet: AnchorWalletLike): CrateRollIo {
+/** Real io against devnet via the session wallet. */
+export function makeCrateRollIo(wallet: TxWallet): CrateRollIo {
   const conn = new Connection(CHAIN.BASE_RPC, { commitment: "confirmed" });
-  const provider = new anchor.AnchorProvider(conn, wallet as anchor.Wallet, { commitment: "confirmed" });
-  const program = new anchor.Program(idl as anchor.Idl, provider);
-  const [rollSlot] = PublicKey.findProgramAddressSync([Buffer.from("roll"), wallet.publicKey.toBuffer()], CHAIN.CRATE_ROLL_PROGRAM_ID);
+  const rollSlot = findPda(["roll", wallet.publicKey], CHAIN.CRATE_ROLL_PROGRAM_ID);
+  const ixs = crateRollIxs(CHAIN.CRATE_ROLL_PROGRAM_ID);
   return {
     async fetchSlot() {
-      const s: any = await (program.account as any).rollSlot.fetchNullable(rollSlot);
-      return s ? { nonce: Number(s.nonce), fulfilled: !!s.fulfilled, randomness: new Uint8Array(s.randomness) } : null;
+      const info = await conn.getAccountInfo(rollSlot);
+      if (!info || info.data.length === 0) return null;
+      const s = decodeRollSlotData(info.data);
+      if (!s) throw new Error(`RollSlot ${rollSlot.toBase58()}: account data is not a RollSlot`);
+      return { nonce: Number(s.nonce), fulfilled: s.fulfilled, randomness: new Uint8Array(s.randomness) };
     },
+    // what Anchor's .rpc() did: preflight at "confirmed", then confirm by blockhash expiry
     async request() {
-      await (program.methods as any).requestRoll().accounts({ payer: wallet.publicKey }).rpc();
+      const [ix, latest] = await Promise.all([ixs.requestRoll(wallet.publicKey), conn.getLatestBlockhash("confirmed")]);
+      const tx = new Transaction({ feePayer: wallet.publicKey, ...latest }).add(ix);
+      const signed = await wallet.signTransaction(tx);
+      const signature = await conn.sendRawTransaction(await signed.serialize(), { skipPreflight: false, preflightCommitment: "confirmed" });
+      const { value } = await conn.confirmTransaction({ signature, ...latest }, "confirmed");
+      if (value.err) throw new Error(`request_roll ${signature} failed: ${JSON.stringify(value.err, (_k, v) => typeof v === "bigint" ? Number(v) : v)}`);
     },
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };

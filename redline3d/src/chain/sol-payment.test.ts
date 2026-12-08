@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import { blockhash } from "@solana/kit";
 import { PublicKey, SystemInstruction } from "@solana/web3.js";
 import {
   buildSolTransfer,
@@ -29,8 +30,8 @@ describe("devnet SOL crate payment", () => {
   test("signs, submits, and confirms before returning the signature", async () => {
     const io: SolPaymentIo = {
       latestBlockhash: vi.fn(async () => ({
-        blockhash: "11111111111111111111111111111111",
-        lastValidBlockHeight: 42,
+        blockhash: blockhash("11111111111111111111111111111111"),
+        lastValidBlockHeight: 42n,
       })),
       sign: vi.fn(async (tx) => tx),
       sendRaw: vi.fn(async () => "devnet-signature"),
@@ -43,13 +44,13 @@ describe("devnet SOL crate payment", () => {
     expect(io.confirm).toHaveBeenCalledWith({
       signature: "devnet-signature",
       blockhash: "11111111111111111111111111111111",
-      lastValidBlockHeight: 42,
+      lastValidBlockHeight: 42n,
     });
   });
 
   test("rejects a transfer that devnet did not confirm", async () => {
     const io: SolPaymentIo = {
-      latestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 42 }),
+      latestBlockhash: async () => ({ blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 42n }),
       sign: async (tx) => tx,
       sendRaw: async () => "failed-signature",
       confirm: async () => ({ err: { InstructionError: [0, "Custom"] } }),

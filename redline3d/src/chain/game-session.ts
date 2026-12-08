@@ -1,7 +1,7 @@
 import { PublicKey } from "@solana/web3.js";
 import type { SolanaWalletPort } from "../core/solana-wallet";
 import { createDevKeypairPort } from "./dev-keypair-port";
-import { portToAnchorWallet, type AnchorWalletLike } from "./anchor-wallet";
+import { portToTxWallet, type TxWallet } from "./tx-wallet";
 import { createChainRound, maxPayoutBase, MAX_PAYOUT_X, CAP_FP, PAYOUT_KEEP_FP, roundKey, WalletUnfundedError, BankrollFullError, TablesFullError, type ChainRound, type OpenedRound, type SettledRound, type ActionResult, type RoundSnap, type AssetSym } from "./chain-round";
 import { FillMissedError, hasPosition, isLive, isPending } from "./fill-wait";
 import { createLeverSync } from "./lever-sync";
@@ -39,9 +39,9 @@ const isUndercapitalized = (e: unknown) => /HouseUndercapitalized|\b6005\b/.test
 
 export interface GameSession {
   address(): string;
-  /** the connected session wallet as an anchor wallet, or null before connect — lets other
+  /** the connected session wallet as a TxWallet, or null before connect — lets other
    *  chain clients (crate_roll VRF) sign with the SAME wallet the round loop uses. */
-  anchorWallet(): AnchorWalletLike | null;
+  txWallet(): TxWallet | null;
   /** sign a message with the connected wallet (server nonce-challenge binding). Throws if no wallet. */
   signMessage(message: Uint8Array): Promise<Uint8Array>;
   delegated(): boolean;
@@ -302,7 +302,7 @@ export function createGameSession(opts: {
   async function connectChain(): Promise<void> {
     if (!chain) {
       await port!.connect();
-      chain = createChainRound({ wallet: portToAnchorWallet(port!), mint: opts.mint });
+      chain = createChainRound({ wallet: portToTxWallet(port!), mint: opts.mint });
     }
   }
 
@@ -329,7 +329,7 @@ export function createGameSession(opts: {
 
   return {
     address: () => opts.injectAddress ?? port?.currentAddress() ?? "",
-    anchorWallet: () => { try { return port?.currentAddress() ? portToAnchorWallet(port) : null; } catch { return null; } },
+    txWallet: () => { try { return port?.currentAddress() ? portToTxWallet(port) : null; } catch { return null; } },
     signMessage: (message) => {
       if (!port) throw new Error("no_wallet");
       return port.signMessage(message);
@@ -369,7 +369,7 @@ export function createGameSession(opts: {
       } else if (!chain) {
         return false;
       }
-      chain ??= createChainRound({ wallet: portToAnchorWallet(port!), mint: opts.mint });
+      chain ??= createChainRound({ wallet: portToTxWallet(port!), mint: opts.mint });
       await adoptAndRead();
       return true;
     },
